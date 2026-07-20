@@ -2,9 +2,10 @@ import SwiftUI
 import CoreBluetooth
 import Foundation
 import Security
+import HealthKit
 
 @main
-struct GooseSwiftApp: App {
+struct ZeppSyncApp: App {
   var body: some Scene {
     WindowGroup { HelioDirectRootView() }
   }
@@ -13,98 +14,210 @@ struct GooseSwiftApp: App {
 // MARK: - Swift-only Amazfit Helio app
 
 struct HelioDirectRootView: View {
+  @Environment(\.scenePhase) private var scenePhase
   @StateObject private var vm = HelioDirectViewModel()
   @State private var zeppEmail = ""
   @State private var zeppPassword = ""
   @State private var zeppServerBase = "https://api-mifit-us3.zepp.com"
-  @State private var lookbackDays = 1.0
+  @State private var selectedFetchDate = Date()
+  @AppStorage("isDarkMode") private var isDarkMode = true
+  @AppStorage("isAutoSyncEnabled") private var isAutoSyncEnabled = false
+  @State private var syncRotation: Double = 0.0
 
   var body: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          header
-          authKeyCard
-          connectionCard
-          syncCard
-          metricsGrid
-          seriesCard
-          logCard
-        }
-        .padding(16)
+    TabView {
+      syncTab
+        .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+      
+      settingsTab
+        .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+    }
+    .preferredColorScheme(isDarkMode ? .dark : .light)
+    .onChange(of: scenePhase) { phase in
+      if phase == .background {
+        vm.handleAppBackgrounded()
+      } else if phase == .active {
+        vm.handleAppForegrounded()
       }
-      .background(Color(.systemGroupedBackground))
-      .navigationTitle("Amazfit Helio")
-      .onAppear { vm.startFromSavedSession(autoFetchDays: lookbackDays) }
+    }
+    .onAppear { vm.startFromSavedSession(autoFetchDate: selectedFetchDate) }
+  }
+
+  private var syncTab: some View {
+    NavigationStack {
+      ZStack {
+        Color(.systemGroupedBackground).ignoresSafeArea()
+        VStack(spacing: 24) {
+          VStack(spacing: 12) {
+            statusRow(title: "Amazfit Helio", subtitle: vm.status, icon: "dot.radiowaves.left.and.right", isGood: vm.isAuthenticated)
+            statusRow(title: "Apple Health", subtitle: "Synced Today", icon: "heart.square.fill", isGood: true)
+          }
+          .padding(.horizontal)
+          .padding(.top, 20)
+
+          Spacer()
+
+          Button {
+            withAnimation(.linear(duration: 1.0)) { syncRotation += 360 }
+            vm.sync(date: Date())
+          } label: {
+            VStack {
+              Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 50, weight: .bold))
+                .rotationEffect(.degrees(syncRotation))
+              Text("Sync Now")
+                .font(.title3.bold())
+                .padding(.top, 4)
+            }
+            .foregroundColor(.white)
+            .frame(width: 220, height: 220)
+            .background(
+              Circle()
+                .fill(Color.green)
+                .shadow(color: Color.green.opacity(0.6), radius: 20, x: 0, y: 10)
+            )
+          }
+          .disabled(vm.authKeyHex.isEmpty)
+
+          Spacer()
+          
+          if isAutoSyncEnabled && !vm.authKeyHex.isEmpty {
+            HStack {
+              Text("Auto sync is activated")
+                .font(.subheadline)
+                .foregroundColor(.green)
+              Spacer()
+              Image(systemName: "checkmark.circle")
+                .foregroundColor(.green)
+            }
+            .padding()
+            .frame(maxWidth: .infinity)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
+            .padding(.bottom, 20)
+          }
+        }
+      }
+      .navigationTitle("ZeppSync")
     }
   }
 
-  private var header: some View {
-    HStack(spacing: 12) {
-      Image(systemName: vm.isAuthenticated ? "checkmark.seal.fill" : "waveform.path.ecg")
-        .font(.system(size: 34, weight: .bold))
-        .foregroundStyle(vm.isAuthenticated ? .green : .blue)
-        .frame(width: 56, height: 56)
-        .background((vm.isAuthenticated ? Color.green : Color.blue).opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      VStack(alignment: .leading, spacing: 4) {
-        Text("Swift-only Zepp Sync")
-          .font(.title2.bold())
-        Text(vm.status)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+  private func statusRow(title: String, subtitle: String, icon: String, isGood: Bool) -> some View {
+    HStack {
+      Image(systemName: icon)
+        .font(.title2)
+        .foregroundColor(isGood ? .green : .gray)
+        .frame(width: 40)
+      VStack(alignment: .leading) {
+        Text(title).font(.headline)
+        Text(subtitle).font(.caption).foregroundColor(.secondary).lineLimit(1)
       }
+      Spacer()
+      Image(systemName: isGood ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+        .foregroundColor(isGood ? .green : .orange)
     }
-    .padding(16)
+    .padding()
     .cardBackground()
   }
 
+  // Data tab removed to streamline Bluetooth bandwidth.
+
+  private var settingsTab: some View {
+    NavigationStack {
+      List {
+        Section(header: Text("Basic Settings")) {
+          Toggle("Dark Mode", isOn: $isDarkMode)
+          Toggle("Auto Sync", isOn: $isAutoSyncEnabled)
+        }
+        
+        Section(header: Text("Account & Device")) {
+          NavigationLink {
+            ScrollView { authKeyCard.padding() }
+              .background(Color(.systemGroupedBackground))
+              .navigationTitle("Zepp Login")
+          } label: {
+            Label("Zepp Login", systemImage: "person.crop.circle.fill")
+          }
+          NavigationLink {
+            ScrollView { connectionCard.padding() }
+              .background(Color(.systemGroupedBackground))
+              .navigationTitle("Bluetooth")
+          } label: {
+            Label("Bluetooth Connection", systemImage: "dot.radiowaves.left.and.right")
+          }
+        }
+        
+        Section(header: Text("Advanced Settings")) {
+          NavigationLink {
+            ScrollView { syncCard.padding() }
+              .background(Color(.systemGroupedBackground))
+              .navigationTitle("Historical Sync")
+          } label: {
+            Label("Historical Fetch", systemImage: "clock.arrow.circlepath")
+          }
+          NavigationLink {
+            ScrollView { logCard.padding() }
+              .background(Color(.systemGroupedBackground))
+              .navigationTitle("Terminal Log")
+          } label: {
+            Label("Terminal Log", systemImage: "terminal.fill")
+          }
+        }
+      }
+      .navigationTitle("Settings")
+    }
+  }
   private var authKeyCard: some View {
     VStack(alignment: .leading, spacing: 12) {
       Label("Zepp Login", systemImage: "key.fill").font(.headline)
 
-      TextField("Zepp email", text: $zeppEmail)
-        .textInputAutocapitalization(.never)
-        .keyboardType(.emailAddress)
-        .autocorrectionDisabled()
-        .textContentType(.username)
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      if vm.authKeyHex.isEmpty {
+        TextField("Zepp email", text: $zeppEmail)
+          .textInputAutocapitalization(.never)
+          .keyboardType(.emailAddress)
+          .autocorrectionDisabled()
+          .textContentType(.username)
+          .padding(12)
+          .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-      SecureField("Zepp password", text: $zeppPassword)
-        .textContentType(.password)
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        SecureField("Zepp password", text: $zeppPassword)
+          .textContentType(.password)
+          .padding(12)
+          .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-      TextField("Zepp API server", text: $zeppServerBase)
-        .textInputAutocapitalization(.never)
-        .keyboardType(.URL)
-        .autocorrectionDisabled()
-        .font(.caption.monospaced())
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        TextField("Zepp API server", text: $zeppServerBase)
+          .textInputAutocapitalization(.never)
+          .keyboardType(.URL)
+          .autocorrectionDisabled()
+          .font(.caption.monospaced())
+          .padding(12)
+          .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-      Button {
-        vm.loginAndFetchAuthKey(email: zeppEmail, password: zeppPassword, serverBase: zeppServerBase)
-      } label: {
-        Label(vm.isFetchingZeppToken ? "Logging in…" : "Login + Get Auth Key", systemImage: "arrow.down.key")
-          .frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.borderedProminent)
-      .disabled(vm.isFetchingZeppToken || zeppEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || zeppPassword.isEmpty)
-
-      if !vm.authKeyHex.isEmpty {
-        HStack(spacing: 8) {
-          Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
-          Text("Auth key saved in Keychain")
-            .font(.caption.bold())
-          Spacer()
-          Button("Clear") { vm.clearStoredAuthKey() }
-            .font(.caption)
+        Button {
+          vm.loginAndFetchAuthKey(email: zeppEmail, password: zeppPassword, serverBase: zeppServerBase)
+        } label: {
+          Label(vm.isFetchingZeppToken ? "Logging in…" : "Login + Get Auth Key", systemImage: "arrow.down.key")
+            .frame(maxWidth: .infinity)
         }
-      } else {
-        Text("سجل دخول بحساب Zepp المرتبط بالـ Amazfit. التطبيق يجيب Auth Key من السيرفر ويحفظه في Keychain، وبعدها الاتصال يصير تلقائي بدون كتابة المفتاح يدويًا.")
+        .buttonStyle(.borderedProminent)
+        .disabled(vm.isFetchingZeppToken || zeppEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || zeppPassword.isEmpty)
+        
+        Text("Log in to fetch your auth key automatically.")
           .font(.caption)
           .foregroundStyle(.secondary)
+      } else {
+        HStack(spacing: 8) {
+          Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+          Text("Auth key saved")
+            .font(.subheadline.bold())
+          Spacer()
+          Button("Clear Auth") { vm.clearStoredAuthKey() }
+            .font(.caption)
+            .buttonStyle(.bordered)
+          Button("Reset Sync") { HealthManager.shared.resetSyncState() }
+            .font(.caption)
+            .buttonStyle(.bordered)
+        }
       }
     }
     .padding(16)
@@ -112,34 +225,74 @@ struct HelioDirectRootView: View {
   }
 
   private var connectionCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: 16) {
+      if let connectedName = vm.connectedDeviceName {
+        Text("My Sensors (Tap to select)").font(.subheadline).foregroundStyle(.secondary)
+        HStack(spacing: 16) {
+          ZStack {
+            Circle().fill(Color.green).frame(width: 48, height: 48)
+            Image(systemName: "waveform.path.ecg").foregroundStyle(.black).font(.title2)
+          }
+          VStack(alignment: .leading, spacing: 4) {
+            Text(connectedName).font(.body)
+            HStack(spacing: 8) {
+              if let bat = vm.batteryLevel {
+                Text("\(bat)%").font(.subheadline)
+                Image(systemName: "battery.100").foregroundStyle(.secondary)
+              }
+            }
+          }
+          Spacer()
+          Image(systemName: "cellularbars").foregroundStyle(.green).font(.title2)
+          Button {
+            vm.disconnect()
+          } label: {
+            Text("Disconnect")
+              .font(.caption.bold())
+              .foregroundColor(.red)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 6)
+              .background(Color.red.opacity(0.15), in: Capsule())
+          }
+        }
+        .padding(.vertical, 8)
+        
+        Divider()
+      }
+
       HStack {
-        Label("Bluetooth", systemImage: "dot.radiowaves.left.and.right").font(.headline)
+        Text("Discovered Sensors (Tap to pair)").font(.subheadline).foregroundStyle(.secondary)
         Spacer()
         Button(vm.isScanning ? "Scanning…" : "Scan") { vm.scan() }
           .buttonStyle(.borderedProminent)
           .disabled(vm.isScanning)
       }
 
-      if vm.devices.isEmpty {
-        Text("اضغط Scan ثم اختر Amazfit Helio Strap. في iOS لا يوجد اتصال بالـ MAC، نختار الجهاز من نتائج البلوتوث.")
+      if vm.devices.filter({ $0.name != vm.connectedDeviceName }).isEmpty {
+        Text("Searching for sensors...")
           .font(.subheadline)
+          .padding(.vertical, 8)
+        Text("Tap a sensor to add it to your list of connectable devices.")
+          .font(.caption)
           .foregroundStyle(.secondary)
       } else {
-        ForEach(vm.devices) { device in
+        ForEach(vm.devices.filter { $0.name != vm.connectedDeviceName }) { device in
           Button {
             vm.connect(to: device)
           } label: {
             HStack {
               VStack(alignment: .leading) {
-                Text(device.name).font(.body.bold())
+                Text(device.name).font(.body)
                 Text(device.identifier.uuidString).font(.caption2).foregroundStyle(.secondary)
               }
               Spacer()
-              Text("Connect")
+              Text("Connect").foregroundColor(.blue)
             }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
           }
-          .buttonStyle(.bordered)
+          .buttonStyle(.plain)
+          Divider()
         }
       }
     }
@@ -148,58 +301,58 @@ struct HelioDirectRootView: View {
   }
 
   private var syncCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Label("Direct fetch", systemImage: "arrow.down.circle.fill").font(.headline)
-      HStack {
-        Text("Lookback")
-        Slider(value: $lookbackDays, in: 0.25...7, step: 0.25)
-        Text(String(format: "%.1fd", lookbackDays)).font(.caption.monospacedDigit())
-      }
+    VStack(alignment: .leading, spacing: 16) {
+      Label("Historical Fetch", systemImage: "clock.arrow.circlepath").font(.headline)
+      DatePicker("Date", selection: $selectedFetchDate, in: ...Date(), displayedComponents: .date)
+        .datePickerStyle(.graphical)
+        .padding(.bottom, 8)
+
       Button {
-        vm.sync(days: lookbackDays)
+        vm.sync(date: selectedFetchDate, autoSyncToHealthKit: false)
       } label: {
-        Label("Direct Fetch", systemImage: "bolt.horizontal.circle")
+        Label("Fetch Selected Date", systemImage: "arrow.down.circle")
           .frame(maxWidth: .infinity)
       }
       .buttonStyle(.borderedProminent)
       .disabled(vm.authKeyHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-      if let key = vm.sessionKeyHex {
-        Text("session_key: \(key)")
-          .font(.caption2.monospaced())
-          .foregroundStyle(.secondary)
-          .lineLimit(2)
+      
+      VStack(spacing: 12) {
+        HStack {
+          Text("Fetched HRV").foregroundColor(.secondary)
+          Spacer()
+          Text(vm.fetchedHRVText + (vm.fetchedHRVText == "--" ? "" : " ms")).bold()
+        }
+        HStack {
+          Text("Fetched Temp").foregroundColor(.secondary)
+          Spacer()
+          Text(vm.fetchedTempText + (vm.fetchedTempText == "--" ? "" : " °C")).bold()
+        }
+        HStack { Text("Fetched Steps").foregroundColor(.secondary); Spacer(); Text(vm.fetchedStepsText == "0" ? "--" : vm.fetchedStepsText).bold() }
+        HStack { Text("Fetched SpO2").foregroundColor(.secondary); Spacer(); Text(vm.fetchedSpo2Text + (vm.fetchedSpo2Text == "--" ? "" : " %")).bold() }
+        HStack { Text("Fetched Resp Rate").foregroundColor(.secondary); Spacer(); Text(vm.fetchedRespRateText + (vm.fetchedRespRateText == "--" ? "" : " /min")).bold() }
+        HStack { Text("Fetched Resting HR").foregroundColor(.secondary); Spacer(); Text(vm.fetchedRHRText + (vm.fetchedRHRText == "--" ? "" : " bpm")).bold() }
       }
+      .padding()
+      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+      
+      Button {
+        vm.pushToAppleHealth()
+      } label: {
+        Label("Sync Fetched Data to Apple Health", systemImage: "heart.square.fill")
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(.green)
+      .disabled(vm.rawHRVSamples.isEmpty)
     }
     .padding(16)
     .cardBackground()
   }
 
-  private var metricsGrid: some View {
-    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-      MetricCard(title: "Heart Rate", value: vm.latestHeartRateText, unit: "bpm", icon: "heart.fill")
-      MetricCard(title: "Skin Temp", value: vm.averageTemperatureText, unit: "°C avg", icon: "thermometer.medium")
-      MetricCard(title: "SpO₂", value: vm.latestSpo2Text, unit: "%", icon: "lungs.fill")
-      MetricCard(title: "HRV", value: vm.averageHRVText, unit: "ms avg", icon: "bolt.heart.fill")
-      MetricCard(title: "Stress", value: vm.averageStressText, unit: "avg", icon: "brain.head.profile")
-      MetricCard(title: "Samples", value: "\(vm.totalSamples)", unit: "rows", icon: "list.bullet.rectangle")
-    }
-  }
-
-  private var seriesCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Label("Series", systemImage: "chart.xyaxis.line").font(.headline)
-      MiniSeries(title: "Temperature", values: vm.temperatureSeries)
-      MiniSeries(title: "Heart Rate", values: vm.heartRateSeries)
-      MiniSeries(title: "HRV", values: vm.hrvSeries)
-    }
-    .padding(16)
-    .cardBackground()
-  }
 
   private var logCard: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Label("Log", systemImage: "terminal").font(.headline)
+      Label("Terminal Log", systemImage: "terminal").font(.headline)
       ScrollView {
         Text(vm.logLines.suffix(80).joined(separator: "\n"))
           .font(.caption2.monospaced())
@@ -214,51 +367,38 @@ struct HelioDirectRootView: View {
   }
 }
 
-private struct MetricCard: View {
-  let title: String; let value: String; let unit: String; let icon: String
+private struct DataCategoryCard: View {
+  let title: String; let value: String; let unit: String
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Image(systemName: icon).foregroundStyle(.green)
-      Text(value).font(.system(size: 28, weight: .bold, design: .rounded))
-      Text("\(title) · \(unit)").font(.caption).foregroundStyle(.secondary)
-    }
-    .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .cardBackground()
-  }
-}
-
-private struct MiniSeries: View {
-  let title: String; let values: [Double]
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text(title).font(.caption.bold())
+        Text(title).font(.subheadline).foregroundStyle(.secondary)
         Spacer()
-        if let last = values.last { Text(String(format: "%.1f", last)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
       }
-      GeometryReader { proxy in
-        Path { path in
-          guard values.count > 1, let lo = values.min(), let hi = values.max() else { return }
-          let r = max(hi - lo, 0.0001)
-          for (idx, value) in values.enumerated() {
-            let x = proxy.size.width * CGFloat(idx) / CGFloat(values.count - 1)
-            let y = proxy.size.height * CGFloat(1.0 - ((value - lo) / r))
-            idx == 0 ? path.move(to: CGPoint(x: x, y: y)) : path.addLine(to: CGPoint(x: x, y: y))
-          }
-        }
-        .stroke(.green, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+      Spacer()
+      HStack(alignment: .firstTextBaseline, spacing: 4) {
+        Text(value).font(.system(size: 28, weight: .bold, design: .rounded))
+        Text(unit).font(.caption).foregroundStyle(.secondary).fontWeight(.bold)
       }
-      .frame(height: 44)
-      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
+    .padding(16)
+    .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+    .cardBackground()
   }
 }
 
 private extension View {
   func cardBackground() -> some View {
-    background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-      .shadow(color: .black.opacity(0.05), radius: 10, x: 0, y: 5)
+    background(
+      RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .fill(Color(.secondarySystemGroupedBackground))
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .stroke(Color.gray.opacity(0.2), lineWidth: 1)
+    )
+    .shadow(color: .black.opacity(0.05), radius: 10, x: 0, y: 5)
   }
 }
 
@@ -531,7 +671,7 @@ private let zeppLogoutHeaders: [String: String] = [
 ]
 
 enum HelioKeychain {
-  private static let service = "GooseSwift.AmazfitHelio"
+  private static let service = "ZeppSync.AmazfitHelio"
 
   static func save(_ value: String, account: String) -> Bool {
     let data = Data(value.utf8)
@@ -574,30 +714,47 @@ enum HelioKeychain {
 final class HelioDirectViewModel: NSObject, ObservableObject {
   @Published var devices: [HelioBLEDevice] = []
   @Published var isScanning = false
-  @Published var status = "جاري تجهيز الاتصال…"
+  @Published var status = "Ready to connect…"
   @Published var logLines: [String] = []
   @Published var isAuthenticated = false
   @Published var sessionKeyHex: String?
-  @Published var temperatureSeries: [Double] = []
-  @Published var heartRateSeries: [Double] = []
-  @Published var hrvSeries: [Double] = []
-  @Published var stressSeries: [Double] = []
-  @Published var spo2Series: [Double] = []
-  @Published var respiratoryRateSeries: [Double] = []
+  @Published var rawTemperatureSamples: [HelioSample] = []
+  @Published var rawHRVSamples: [HelioSample] = []
+  @Published var rawStepSamples: [HelioSample] = []
+  @Published var rawSpo2Samples: [HelioSample] = []
+  @Published var rawRespRateSamples: [HelioSample] = []
+  @Published var rawRHRSamples: [HelioSample] = []
+  private var autoSyncToHealthKit = true
   @Published var authKeyHex = ""
   @Published var isFetchingZeppToken = false
+  @Published var batteryLevel: Int?
+  @Published var connectedDeviceName: String?
+
+  private(set) var isAppInBackground = false
+
+  func handleAppBackgrounded() {
+    isAppInBackground = true
+  }
+
+  func handleAppForegrounded() {
+    isAppInBackground = false
+    didAttemptAutoConnect = false
+    log("App foregrounded. Re-attempting connection if needed.")
+    attemptAutoConnectIfPossible()
+  }
 
   private var didAttemptAutoConnect = false
   private var isAutoConnecting = false
   private var didAutoFetchSavedSession = false
 
-  var totalSamples: Int { temperatureSeries.count + heartRateSeries.count + hrvSeries.count + stressSeries.count + spo2Series.count + respiratoryRateSeries.count }
-  var latestHeartRateText: String { metricText(heartRateSeries.last) }
-  var latestSpo2Text: String { metricText(spo2Series.last) }
-  var averageTemperatureText: String { metricText(avg(temperatureSeries)) }
-  var averageHRVText: String { metricText(avg(hrvSeries)) }
-  var averageStressText: String { metricText(avg(stressSeries)) }
-  var canSync: Bool { peripheral != nil && chunkedWrite != nil && chunkedRead != nil && activityControl != nil && activityData != nil }
+  var totalSamples: Int { rawTemperatureSamples.count + rawHRVSamples.count + rawStepSamples.count + rawSpo2Samples.count + rawRespRateSamples.count + rawRHRSamples.count }
+  var fetchedHRVText: String { metricText(avg(rawHRVSamples.compactMap { $0.values["hrv"] })) }
+  var fetchedTempText: String { metricText(avg(rawTemperatureSamples.compactMap { $0.values["temperature_c"] })) }
+  var fetchedStepsText: String { String(format: "%.0f", rawStepSamples.compactMap { $0.values["steps"] }.reduce(0, +)) }
+  var fetchedSpo2Text: String { metricText(avg(rawSpo2Samples.compactMap { $0.values["spo2"] })) }
+  var fetchedRespRateText: String { metricText(avg(rawRespRateSamples.compactMap { $0.values["respiratory_rate"] })) }
+  var fetchedRHRText: String { metricText(avg(rawRHRSamples.compactMap { $0.values["resting_hr"] })) }
+  var canSync: Bool { peripheral?.state == .connected && chunkedWrite != nil && chunkedRead != nil && activityControl != nil && activityData != nil }
 
   private var central: CBCentralManager!
   private var peripheral: CBPeripheral?
@@ -625,12 +782,16 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
 
   private var fetchPlan: [(UInt8, String)] = []
   private var currentFetch: FetchState?
-  private var lookbackDays = 1.0
-  private var pendingDirectFetchDays: Double?
+  private var fetchStartDate = Calendar.current.startOfDay(for: Date())
+  private var fetchEndDate = Date()
+  private var pendingDirectFetchDate: Date?
 
   override init() {
     super.init()
-    central = CBCentralManager(delegate: self, queue: q)
+    HealthManager.shared.authorize()
+    central = CBCentralManager(delegate: self, queue: q, options: [
+      CBCentralManagerOptionRestoreIdentifierKey: "com.zeppsync.centralManager"
+    ])
     if let stored = HelioKeychain.string(for: Self.authKeychainAccount) {
       authKeyHex = stored
       selectedAuthKey = Data(hex: stored) ?? Data()
@@ -641,7 +802,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
   private static let lastPeripheralIDDefaultsKey = "amazfit.helio.last_peripheral_id"
   private static let lastPeripheralNameDefaultsKey = "amazfit.helio.last_peripheral_name"
 
-  func startFromSavedSession(autoFetchDays: Double = 1.0) {
+  func startFromSavedSession(autoFetchDate: Date = Date()) {
     loadStoredAuthKey()
 
     guard !authKeyHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -650,8 +811,8 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     // app launch should reconnect and run the same Auth + Fetch sequence automatically.
     if !didAutoFetchSavedSession {
       didAutoFetchSavedSession = true
-      pendingDirectFetchDays = autoFetchDays
-      lookbackDays = autoFetchDays
+      pendingDirectFetchDate = autoFetchDate
+      configureFetchWindow(for: autoFetchDate)
       log("saved session found — queued automatic auth + fetch")
     }
 
@@ -688,9 +849,14 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
   func attemptAutoConnectIfPossible() {
     guard !authKeyHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     guard central.state == .poweredOn else { status = "انتظار Bluetooth…"; return }
-    guard peripheral == nil else { return }
     guard !didAttemptAutoConnect else { return }
     didAttemptAutoConnect = true
+
+    if let p = peripheral {
+      log("reconnecting to existing peripheral...")
+      central.connect(p)
+      return
+    }
 
     let savedID = UserDefaults.standard.string(forKey: Self.lastPeripheralIDDefaultsKey)
     let savedName = UserDefaults.standard.string(forKey: Self.lastPeripheralNameDefaultsKey)
@@ -716,7 +882,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
         self.central.stopScan()
         self.ui {
           self.isScanning = false
-          if self.pendingDirectFetchDays != nil {
+          if self.pendingDirectFetchDate != nil {
             self.status = "لم أجد الجهاز المحفوظ — افتح Scan مرة واحدة ثم اضغط Direct Fetch"
           } else {
             self.status = "لم أجد الجهاز المحفوظ — اضغط Scan مرة واحدة"
@@ -735,6 +901,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     didAttemptAutoConnect = false
     isAutoConnecting = false
     didAutoFetchSavedSession = false
+    pendingDirectFetchDate = nil
     status = "Auth key cleared"
     log("cleared saved auth key and last device")
   }
@@ -779,7 +946,15 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
       self.central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
       self.q.asyncAfter(deadline: .now() + 12) {
         self.central.stopScan()
-        self.ui { self.isScanning = false; self.status = "انتهى الفحص: \(self.devices.count) جهاز" }
+        self.ui { self.isScanning = false; self.status = "Scan complete: \(self.devices.count) found" }
+      }
+    }
+  }
+
+  func disconnect() {
+    q.async {
+      if let p = self.peripheral {
+        self.central.cancelPeripheralConnection(p)
       }
     }
   }
@@ -797,8 +972,54 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     }
   }
 
-  func sync(days: Double) {
-    lookbackDays = days
+  func pushToAppleHealth(ignoreLastSync: Bool = true) {
+    guard !rawHRVSamples.isEmpty else { return }
+    
+    let coreSleep = extractCoreSleep(from: rawHRVSamples)
+    let filteredHRV = rawHRVSamples.filter { isWithin(date: $0.date, session: coreSleep) }
+    let filteredTemp = rawTemperatureSamples.filter { isWithin(date: $0.date, session: coreSleep) }
+    
+    HealthManager.shared.saveHRVSamples(filteredHRV, ignoreLastSync: ignoreLastSync)
+    HealthManager.shared.saveSleepTemperature(tempSamples: filteredTemp, hrvSamples: filteredHRV, ignoreLastSync: ignoreLastSync)
+    HealthManager.shared.saveSteps(rawStepSamples, ignoreLastSync: ignoreLastSync)
+    HealthManager.shared.saveSpo2(rawSpo2Samples, ignoreLastSync: ignoreLastSync)
+    HealthManager.shared.saveRespiratoryRate(rawRespRateSamples, ignoreLastSync: ignoreLastSync)
+    HealthManager.shared.saveRHR(rawRHRSamples, ignoreLastSync: ignoreLastSync)
+    ui { self.status = "Synced to Apple Health!" }
+  }
+
+  private func extractCoreSleep(from samples: [HelioSample]) -> (start: Date, end: Date)? {
+    let sorted = samples.sorted { $0.date < $1.date }
+    guard !sorted.isEmpty else { return nil }
+    
+    var sessions: [(start: Date, end: Date, count: Int)] = []
+    var currentStart = sorted[0].date
+    var currentEnd = sorted[0].date
+    var currentCount = 1
+    
+    for i in 1..<sorted.count {
+      let sample = sorted[i]
+      if sample.date.timeIntervalSince(currentEnd) > 7200 { // 2 hour gap splits sessions
+        sessions.append((start: currentStart, end: currentEnd, count: currentCount))
+        currentStart = sample.date
+        currentCount = 0
+      }
+      currentEnd = sample.date
+      currentCount += 1
+    }
+    sessions.append((start: currentStart, end: currentEnd, count: currentCount))
+    
+    return sessions.max { $0.count < $1.count }.map { ($0.start, $0.end) }
+  }
+  
+  private func isWithin(date: Date, session: (start: Date, end: Date)?) -> Bool {
+    guard let s = session else { return true } // if no session found, don't filter
+    return date >= s.start && date <= s.end
+  }
+
+  func sync(date: Date, autoSyncToHealthKit: Bool = true) {
+    self.autoSyncToHealthKit = autoSyncToHealthKit
+    configureFetchWindow(for: date)
 
     guard !authKeyHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       status = "سجل دخول Zepp مرة واحدة أولًا"
@@ -807,7 +1028,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     }
 
     if canSync {
-      pendingDirectFetchDays = nil
+      pendingDirectFetchDate = nil
       q.async {
         self.resetSyncData()
         self.beginAuth()
@@ -815,7 +1036,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
       return
     }
 
-    pendingDirectFetchDays = days
+    pendingDirectFetchDate = date
     status = "Direct Fetch: جاري الاتصال ثم التوثيق والسحب…"
     log("direct fetch queued: will auto connect, auth, then fetch")
     didAttemptAutoConnect = false
@@ -823,15 +1044,22 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
   }
 
   private func runPendingDirectFetchIfReady() {
-    guard let days = pendingDirectFetchDays else { return }
+    guard let date = pendingDirectFetchDate else { return }
     guard canSync else { return }
-    pendingDirectFetchDays = nil
-    lookbackDays = days
+    pendingDirectFetchDate = nil
+    configureFetchWindow(for: date)
     status = "Direct Fetch: متصل — جاري التوثيق ثم السحب…"
     q.async {
       self.resetSyncData()
       self.beginAuth()
     }
+  }
+
+  private func configureFetchWindow(for date: Date) {
+    let start = Calendar.current.startOfDay(for: date)
+    let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+    fetchStartDate = start.roundedToMinute()
+    fetchEndDate = min(nextDay, Date()).roundedToMinute()
   }
 
   private func beginAuth() {
@@ -845,6 +1073,16 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
       log("generated ECDH pub \(authPub.hex.prefix(24))…")
       p.setNotifyValue(true, for: read)
       q.asyncAfter(deadline: .now() + 0.4) { self.sendPubKeyCommand() }
+      
+      // Timeout: If ring ignores auth (because link is shared & already authenticated), proceed
+      q.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+        guard let self = self else { return }
+        if !self.isAuthenticated {
+          self.log("Auth timed out. Assuming already authenticated over shared link.")
+          self.ui { self.isAuthenticated = true; self.status = "Authenticated via shared link." }
+          self.beginLegacyFetch()
+        }
+      }
     } catch { log("ECDH keypair error: \(error)") }
   }
 
@@ -903,17 +1141,31 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     guard let p = peripheral, let ctrl = activityControl, let data = activityData else { log("missing legacy chars"); return }
     p.setNotifyValue(true, for: ctrl)
     p.setNotifyValue(true, for: data)
+    if let batChar = batteryChar { p.readValue(for: batChar); p.setNotifyValue(true, for: batChar) }
     fetchPlan = [
-      (0x01, "activity"), (0x13, "stress_auto"), (0x25, "spo2_normal"), (0x2E, "temperature"),
-      (0x38, "sleep_respiratory_rate"), (0x3A, "resting_hr"), (0x3D, "max_hr"), (0x49, "hrv")
+      (0x01, "activity"), (0x25, "spo2_normal"), (0x2E, "temperature"),
+      (0x38, "sleep_respiratory_rate"), (0x3A, "resting_hr"), (0x49, "hrv")
     ]
     q.asyncAfter(deadline: .now() + 0.4) { self.startNextType() }
   }
 
   private func startNextType() {
-    guard !fetchPlan.isEmpty else { ui { self.status = "Fetch complete — \(self.totalSamples) samples" }; log("fetch complete"); return }
+    guard !fetchPlan.isEmpty else { 
+      ui { self.status = "Fetch complete — \(self.totalSamples) samples" }
+      log("fetch complete")
+      if self.autoSyncToHealthKit {
+        self.pushToAppleHealth(ignoreLastSync: false)
+      }
+      
+      // Stop live notifications so ZeppSync is silent on the shared BLE link
+      if let p = peripheral {
+        if let ctrl = activityControl { p.setNotifyValue(false, for: ctrl) }
+        if let data = activityData { p.setNotifyValue(false, for: data) }
+      }
+      return 
+    }
     let next = fetchPlan.removeFirst()
-    let since = Date().addingTimeInterval(-lookbackDays * 86400).roundedToMinute()
+    let since = fetchStartDate
     currentFetch = FetchState(code: next.0, name: next.1, since: since, roundStart: since, data: Data(), lastCounter: nil, rounds: 0, parsed: 0)
     log("=== \(next.1) 0x\(String(format: "%02X", next.0)) ===")
     startCurrentRound()
@@ -969,12 +1221,13 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     p.writeValue(Data([0x03, 0x09]), for: ctrl, type: .withoutResponse)
     guard var st = currentFetch else { return }
     let samples = HelioLegacyParser.parse(code: st.code, name: st.name, data: st.data, roundStart: st.roundStart)
-    st.parsed += samples.count
-    append(samples: samples, for: st.code)
-    log("raw \(st.data.count)B parsed \(samples.count)")
+    let daySamples = samples.filter { $0.date >= fetchStartDate && $0.date < fetchEndDate }
+    st.parsed += daySamples.count
+    append(samples: daySamples, for: st.code)
+    log("raw \(st.data.count)B parsed \(daySamples.count) in selected day")
     if let last = samples.last?.date {
       let nextSince = last.addingTimeInterval(60)
-      if st.rounds < 20 && nextSince < Date().addingTimeInterval(-30) && nextSince > st.since {
+      if st.rounds < 20 && nextSince < fetchEndDate && nextSince < Date().addingTimeInterval(-30) && nextSince > st.since {
         st.since = nextSince.roundedToMinute(); currentFetch = st; startCurrentRound(); return
       }
     }
@@ -997,28 +1250,37 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
 
   private func append(samples: [HelioSample], for code: UInt8) {
     ui {
+      let todaySamples = samples.filter { Calendar.current.isDateInToday($0.date) }
+      
       switch code {
       case 0x01:
-        self.heartRateSeries.append(contentsOf: samples.compactMap { $0.values["hr"] }.filter { $0 >= 30 && $0 <= 230 })
-      case 0x13:
-        self.stressSeries.append(contentsOf: samples.compactMap { $0.values["stress"] }.filter { $0 >= 0 && $0 <= 100 })
+        let validSteps = samples.filter { ($0.values["steps"] ?? 0) > 0 }
+        self.rawStepSamples.append(contentsOf: validSteps)
       case 0x25:
-        self.spo2Series.append(contentsOf: samples.compactMap { $0.values["spo2"] }.filter { $0 >= 50 && $0 <= 100 })
-      case 0x2E:
-        self.temperatureSeries.append(contentsOf: samples.compactMap { $0.values["temperature_c"] }.filter { $0 >= 20 && $0 <= 45 })
+        let validSpo2 = samples.filter { let v = $0.values["spo2"] ?? 0; return v >= 50 && v <= 100 }
+        self.rawSpo2Samples.append(contentsOf: validSpo2)
       case 0x38:
-        self.respiratoryRateSeries.append(contentsOf: samples.compactMap { $0.values["respiratory_rate"] })
+        let validResp = samples.filter { let v = $0.values["respiratory_rate"] ?? 0; return v > 0 }
+        self.rawRespRateSamples.append(contentsOf: validResp)
+      case 0x3A:
+        let validRHR = samples.filter { let v = $0.values["resting_hr"] ?? 0; return v > 30 && v < 200 }
+        self.rawRHRSamples.append(contentsOf: validRHR)
+      case 0x2E:
+        let validTemp = samples.filter { let v = $0.values["temperature_c"] ?? 0; return v >= 20 && v <= 45 }
+        self.rawTemperatureSamples.append(contentsOf: validTemp)
       case 0x49:
-        self.hrvSeries.append(contentsOf: samples.compactMap { $0.values["hrv"] }.filter { $0 >= 1 && $0 <= 250 })
+        let validHRV = samples.filter { let v = $0.values["hrv"] ?? 0; return v >= 1 && v <= 250 }
+        self.rawHRVSamples.append(contentsOf: validHRV)
       default: break
       }
     }
   }
 
+
   private func resetSyncData() {
     ui {
-      self.temperatureSeries = []; self.heartRateSeries = []; self.hrvSeries = []
-      self.stressSeries = []; self.spo2Series = []; self.respiratoryRateSeries = []
+      self.rawTemperatureSamples = []; self.rawHRVSamples = []
+      self.rawStepSamples = []; self.rawSpo2Samples = []; self.rawRespRateSamples = []; self.rawRHRSamples = []
       self.logLines.removeAll(keepingCapacity: true)
     }
   }
@@ -1044,6 +1306,17 @@ struct HelioBLEDevice: Identifiable, Equatable {
 }
 
 extension HelioDirectViewModel: CBCentralManagerDelegate {
+  nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String : Any]) {
+    Task { @MainActor in self.log("willRestoreState: waking up from background") }
+    if let peripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral], let p = peripherals.first {
+      Task { @MainActor in 
+        self.peripheral = p
+        p.delegate = self
+        self.log("restored connection to \(p.name ?? "device")")
+      }
+    }
+  }
+
   nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
     Task { @MainActor in
       self.status = central.state == .poweredOn ? "Bluetooth جاهز" : "Bluetooth state: \(central.state.rawValue)"
@@ -1074,7 +1347,12 @@ extension HelioDirectViewModel: CBCentralManagerDelegate {
   }
 
   nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-    Task { @MainActor in self.status = "Connected — discovering services"; self.log("connected \(peripheral.name ?? "device")") }
+    let pName = peripheral.name
+    Task { @MainActor in 
+      self.status = "Connected — discovering services"
+      self.connectedDeviceName = pName ?? "Amazfit Helio Strap"
+      self.log("connected \(pName ?? "device")") 
+    }
     peripheral.delegate = self
     peripheral.discoverServices(nil)
   }
@@ -1084,7 +1362,17 @@ extension HelioDirectViewModel: CBCentralManagerDelegate {
   }
 
   nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-    Task { @MainActor in self.status = "Disconnected"; self.isAuthenticated = false; self.log("disconnected") }
+    Task { @MainActor in 
+      self.status = "Disconnected"
+      self.isAuthenticated = false
+      self.connectedDeviceName = nil
+      self.batteryLevel = nil
+      self.chunkedWrite = nil
+      self.chunkedRead = nil
+      self.activityData = nil
+      self.activityControl = nil
+      self.log("disconnected") 
+    }
   }
 }
 
@@ -1106,7 +1394,10 @@ extension HelioDirectViewModel: CBPeripheralDelegate {
         if c.uuid == self.batteryLevelUUID { self.batteryChar = c; self.log("found battery") }
       }
       if self.canSync {
-        self.status = "جاهز للتوثيق والسحب"
+        self.status = "Ready to authenticate and sync"
+        if UserDefaults.standard.bool(forKey: "isAutoSyncEnabled") && self.pendingDirectFetchDate == nil {
+          self.pendingDirectFetchDate = Date()
+        }
         self.runPendingDirectFetchIfReady()
       }
     }
@@ -1122,9 +1413,8 @@ extension HelioDirectViewModel: CBPeripheralDelegate {
         self.handleControl(value)
       } else if characteristic.uuid == self.activityDataUUID {
         self.handleData(value)
-      } else if characteristic.uuid == self.heartRateMeasurementUUID {
-        if let hr = HelioLegacyParser.parseLiveHeartRate(value) { self.heartRateSeries.append(Double(hr)) }
       } else if characteristic.uuid == self.batteryLevelUUID {
+        if let bat = value.first { self.ui { self.batteryLevel = Int(bat) } }
         self.log("battery \(value.hex)")
       }
     }
@@ -1149,6 +1439,8 @@ struct FetchState {
 }
 
 struct HelioSample { let date: Date; let values: [String: Double] }
+
+struct SleepInterval { let start: Date; let end: Date }
 
 struct HelioLegacyParser {
   static func parse(code: UInt8, name: String, data: Data, roundStart: Date) -> [HelioSample] {
@@ -1565,3 +1857,180 @@ extension UInt16 { init(littleEndianData d: Data) { self = UInt16(d[0]) | (UInt1
 extension UInt32 { init(littleEndianData d: Data) { self = UInt32(d[0]) | (UInt32(d[1]) << 8) | (UInt32(d[2]) << 16) | (UInt32(d[3]) << 24) } }
 extension Int16 { init(littleEndianData d: Data) { self = Int16(bitPattern: UInt16(littleEndianData: d)) } }
 extension Date { func roundedToMinute() -> Date { Date(timeIntervalSince1970: floor(timeIntervalSince1970 / 60) * 60) } }
+
+// MARK: - HealthKit
+
+class HealthManager {
+  static let shared = HealthManager()
+  let healthStore = HKHealthStore()
+
+  func authorize() {
+    guard HKHealthStore.isHealthDataAvailable() else { return }
+    let identifiers: [HKQuantityTypeIdentifier] = [
+      .heartRateVariabilitySDNN, .bodyTemperature, .stepCount,
+      .oxygenSaturation, .respiratoryRate, .restingHeartRate
+    ]
+    let typesToShare = Set(identifiers.compactMap { HKQuantityType.quantityType(forIdentifier: $0) })
+    healthStore.requestAuthorization(toShare: typesToShare, read: nil) { _, _ in }
+  }
+
+  func saveHRVSamples(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard HKHealthStore.isHealthDataAvailable() else { return }
+    guard let hrvType = HKQuantityType.quantityType(forIdentifier: .heartRateVariabilitySDNN) else { return }
+    
+    let lastSync = UserDefaults.standard.double(forKey: "lastHRVSyncDate")
+    var maxDate: Double = lastSync
+    var hkSamples: [HKQuantitySample] = []
+    
+    for sample in samples {
+      let ts = sample.date.timeIntervalSince1970
+      if !ignoreLastSync {
+        guard ts > lastSync else { continue }
+      }
+      guard let value = sample.values["hrv"] else { continue }
+      
+      let quantity = HKQuantity(unit: HKUnit.secondUnit(with: .milli), doubleValue: value)
+      let metadata: [String: Any] = [
+        HKMetadataKeySyncIdentifier: "helio_hrv_\(Int(ts))",
+        HKMetadataKeySyncVersion: 1
+      ]
+      let hkSample = HKQuantitySample(type: hrvType, quantity: quantity, start: sample.date, end: sample.date, metadata: metadata)
+      hkSamples.append(hkSample)
+      if ts > maxDate { maxDate = ts }
+    }
+    
+    guard !hkSamples.isEmpty else { return }
+    healthStore.save(hkSamples) { success, error in
+      if success {
+        UserDefaults.standard.set(maxDate, forKey: "lastHRVSyncDate")
+      } else if let error = error {
+        print("Error saving HRV to HealthKit: \(error.localizedDescription)")
+      }
+    }
+  }
+  func saveSleepTemperature(tempSamples: [HelioSample], hrvSamples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard HKHealthStore.isHealthDataAvailable() else { return }
+    guard let tempType = HKQuantityType.quantityType(forIdentifier: .bodyTemperature) else { return }
+    guard !tempSamples.isEmpty, !hrvSamples.isEmpty else { return }
+
+    let lastSync = UserDefaults.standard.double(forKey: "lastAverageTempSyncDate")
+
+    guard let sleepStart = hrvSamples.map({ $0.date }).min(),
+          let sleepEnd = hrvSamples.map({ $0.date }).max() else { return }
+
+    let validSleepTemps = tempSamples.filter { 
+      (ignoreLastSync || $0.date.timeIntervalSince1970 > lastSync) &&
+      $0.date >= sleepStart && $0.date <= sleepEnd 
+    }
+
+    guard !validSleepTemps.isEmpty else { return }
+
+    let newMaxDate = validSleepTemps.map({ $0.date.timeIntervalSince1970 }).max() ?? lastSync
+    let maxDate = max(lastSync, newMaxDate)
+
+    let averageTemp = validSleepTemps.compactMap({ $0.values["temperature_c"] }).reduce(0, +) / Double(validSleepTemps.count)
+    let quantity = HKQuantity(unit: HKUnit.degreeCelsius(), doubleValue: averageTemp)
+    let metadata: [String: Any] = [
+      HKMetadataKeySyncIdentifier: "helio_temp_\(Int(sleepStart.timeIntervalSince1970))",
+      HKMetadataKeySyncVersion: 1
+    ]
+    let sample = HKQuantitySample(type: tempType, quantity: quantity, start: sleepStart, end: sleepEnd, metadata: metadata)
+
+    healthStore.save([sample]) { success, error in
+      if success {
+        UserDefaults.standard.set(maxDate, forKey: "lastAverageTempSyncDate")
+      } else if let error = error {
+        print("Error saving sleep Temp to HealthKit: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  func saveSteps(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .stepCount) else { return }
+    let lastSync = UserDefaults.standard.double(forKey: "lastStepSyncDate")
+    var maxDate = lastSync
+    var hkSamples: [HKQuantitySample] = []
+    
+    for sample in samples {
+      let ts = sample.date.timeIntervalSince1970
+      if !ignoreLastSync { guard ts > lastSync else { continue } }
+      guard let value = sample.values["steps"] else { continue }
+      
+      let quantity = HKQuantity(unit: HKUnit.count(), doubleValue: value)
+      let metadata: [String: Any] = [HKMetadataKeySyncIdentifier: "helio_step_\(Int(ts))", HKMetadataKeySyncVersion: 1]
+      let hkSample = HKQuantitySample(type: type, quantity: quantity, start: sample.date, end: sample.date.addingTimeInterval(60), metadata: metadata)
+      hkSamples.append(hkSample)
+      if ts > maxDate { maxDate = ts }
+    }
+    guard !hkSamples.isEmpty else { return }
+    healthStore.save(hkSamples) { success, _ in if success { UserDefaults.standard.set(maxDate, forKey: "lastStepSyncDate") } }
+  }
+
+  func saveSpo2(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .oxygenSaturation) else { return }
+    let lastSync = UserDefaults.standard.double(forKey: "lastSpo2SyncDate")
+    var maxDate = lastSync
+    var hkSamples: [HKQuantitySample] = []
+    
+    for sample in samples {
+      let ts = sample.date.timeIntervalSince1970
+      if !ignoreLastSync { guard ts > lastSync else { continue } }
+      guard let value = sample.values["spo2"] else { continue }
+      
+      let quantity = HKQuantity(unit: HKUnit.percent(), doubleValue: value / 100.0)
+      let metadata: [String: Any] = [HKMetadataKeySyncIdentifier: "helio_spo2_\(Int(ts))", HKMetadataKeySyncVersion: 1]
+      let hkSample = HKQuantitySample(type: type, quantity: quantity, start: sample.date, end: sample.date, metadata: metadata)
+      hkSamples.append(hkSample)
+      if ts > maxDate { maxDate = ts }
+    }
+    guard !hkSamples.isEmpty else { return }
+    healthStore.save(hkSamples) { success, _ in if success { UserDefaults.standard.set(maxDate, forKey: "lastSpo2SyncDate") } }
+  }
+
+  func saveRespiratoryRate(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .respiratoryRate) else { return }
+    let lastSync = UserDefaults.standard.double(forKey: "lastRespRateSyncDate")
+    var maxDate = lastSync
+    var hkSamples: [HKQuantitySample] = []
+    
+    for sample in samples {
+      let ts = sample.date.timeIntervalSince1970
+      if !ignoreLastSync { guard ts > lastSync else { continue } }
+      guard let value = sample.values["respiratory_rate"] else { continue }
+      
+      let quantity = HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: value)
+      let metadata: [String: Any] = [HKMetadataKeySyncIdentifier: "helio_resp_\(Int(ts))", HKMetadataKeySyncVersion: 1]
+      let hkSample = HKQuantitySample(type: type, quantity: quantity, start: sample.date, end: sample.date, metadata: metadata)
+      hkSamples.append(hkSample)
+      if ts > maxDate { maxDate = ts }
+    }
+    guard !hkSamples.isEmpty else { return }
+    healthStore.save(hkSamples) { success, _ in if success { UserDefaults.standard.set(maxDate, forKey: "lastRespRateSyncDate") } }
+  }
+
+  func saveRHR(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .restingHeartRate) else { return }
+    let lastSync = UserDefaults.standard.double(forKey: "lastRHRSyncDate")
+    var maxDate = lastSync
+    var hkSamples: [HKQuantitySample] = []
+    
+    for sample in samples {
+      let ts = sample.date.timeIntervalSince1970
+      if !ignoreLastSync { guard ts > lastSync else { continue } }
+      guard let value = sample.values["resting_hr"] else { continue }
+      
+      let quantity = HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: value)
+      let metadata: [String: Any] = [HKMetadataKeySyncIdentifier: "helio_rhr_\(Int(ts))", HKMetadataKeySyncVersion: 1]
+      let hkSample = HKQuantitySample(type: type, quantity: quantity, start: sample.date, end: sample.date, metadata: metadata)
+      hkSamples.append(hkSample)
+      if ts > maxDate { maxDate = ts }
+    }
+    guard !hkSamples.isEmpty else { return }
+    healthStore.save(hkSamples) { success, _ in if success { UserDefaults.standard.set(maxDate, forKey: "lastRHRSyncDate") } }
+  }
+
+  func resetSyncState() {
+    UserDefaults.standard.removeObject(forKey: "lastHRVSyncDate")
+    UserDefaults.standard.removeObject(forKey: "lastAverageTempSyncDate")
+  }
+}

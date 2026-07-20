@@ -10,7 +10,7 @@ An open-source, native iOS/macOS application built with **Swift** and **SwiftUI*
 
 1. **Dynamic Authentication:** Enter your Zepp/Huami credentials directly into the Swift app. The app securely communicates with the cloud API to fetch your unique `App Token` and `Auth Key`.
 2. **Local BLE Handshake:** Leveraging iOS's native **CoreBluetooth** framework, HelioCore scans for your Helio device and performs a secure cryptographic handshake using the retrieved key.
-3. **Live Local Streaming:** The app subscribes to the device's BLE characteristics, decodes the raw byte streams on the fly, and displays your live biometric data.
+3. **Local Data Extraction:** The app subscribes to the device's BLE characteristics, decodes the raw byte streams, and extracts recorded biometric data (such as naps) directly from the device.
 
 ---
 
@@ -18,12 +18,10 @@ An open-source, native iOS/macOS application built with **Swift** and **SwiftUI*
 
 * **Native Swift Implementation:** Fully built using Swift, SwiftUI, and CoreBluetooth for maximum performance and efficiency.
 * **Automated Token Extraction:** No more hardcoded keys; log in with your account to fetch your credentials dynamically.
-* **Raw Biometrics Display:** Parses and displays real-time health metrics directly from the hardware:
-  * Heart Rate (bpm)
+* **Nap Biometrics Extraction:** Parses and extracts specific health metrics recorded during naps directly from the hardware:
   * Heart Rate Variability (HRV - ms)
-  * Blood Oxygen Saturation ($\text{SpO}_2$ %)
-  * Skin Temperature (°C)
-  * Stress Levels
+  * Wrist Temperature (°C)
+* **Apple Health Integration:** Automatically syncs the decoded health metrics to Apple Health.
 * **Privacy-First & Offline Ready:** Your credentials and biometric data are processed locally on your Apple device.
 
 ---

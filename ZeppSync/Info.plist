@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>ZeppSync</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -11,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Helio Goose</string>
+	<string>ZeppSync</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -40,17 +42,19 @@
 		<true/>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Helio Goose uses Bluetooth for your Amazfit/Zepp device and local health imports.</string>
+	<string>ZeppSync uses Bluetooth for your Amazfit/Zepp device and local health imports.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Helio Goose uses Bluetooth for your Amazfit/Zepp device and local health imports.</string>
+	<string>ZeppSync uses Bluetooth for your Amazfit/Zepp device and local health imports.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Helio Goose can read Apple Health body mass only to prefill your local profile weight.</string>
+	<string>ZeppSync can read Apple Health body mass only to prefill your local profile weight.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>ZeppSync syncs your live Heart Rate Variability (HRV) metrics directly to Apple Health.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Helio Goose uses background location to keep tracking outdoor workout routes, pace, and distance when you minimize the app.</string>
+	<string>ZeppSync uses background location to keep tracking outdoor workout routes, pace, and distance when you minimize the app.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>Helio Goose uses background location to keep tracking outdoor workout routes, pace, and distance when you minimize the app.</string>
+	<string>ZeppSync uses background location to keep tracking outdoor workout routes, pace, and distance when you minimize the app.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Helio Goose uses location to record outdoor workout routes, pace, distance, and elevation.</string>
+	<string>ZeppSync uses location to record outdoor workout routes, pace, distance, and elevation.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
@@ -66,7 +70,7 @@
 	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
-	<key>CFBundleDisplayName</key>
-	<string>Helio Goose</string>
+	<key>UILaunchStoryboardName</key>
+	<string></string>
 </dict>
 </plist>
