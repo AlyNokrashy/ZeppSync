@@ -3,6 +3,7 @@ import CoreBluetooth
 import Foundation
 import Security
 import HealthKit
+import Combine
 
 @main
 struct ZeppSyncApp: App {
@@ -11,18 +12,83 @@ struct ZeppSyncApp: App {
   }
 }
 
+struct RadarAnimationView: View {
+  var isScanning: Bool
+  @Environment(\.colorScheme) var colorScheme
+  @State private var isAnimating = false
+
+  var body: some View {
+    ZStack {
+      if isScanning {
+        Circle()
+          .fill(Color.primary.opacity(0.05))
+          .frame(width: 80, height: 80)
+          .scaleEffect(isAnimating ? 3.0 : 1.0)
+          .opacity(isAnimating ? 0.0 : 1.0)
+          .animation(Animation.easeOut(duration: 1.5).repeatForever(autoreverses: false), value: isAnimating)
+          
+        Circle()
+          .fill(Color.primary.opacity(0.05))
+          .frame(width: 80, height: 80)
+          .scaleEffect(isAnimating ? 2.0 : 1.0)
+          .opacity(isAnimating ? 0.0 : 1.0)
+          .animation(Animation.easeOut(duration: 1.5).repeatForever(autoreverses: false).delay(0.4), value: isAnimating)
+      }
+      
+      Image(systemName: "applewatch.radiowaves.left.and.right")
+        .font(.system(size: 28))
+        .foregroundColor(.primary)
+        .padding(16)
+        .background(Circle().fill(Color.primary.opacity(0.08)))
+    }
+    .onChange(of: isScanning) { scanning in
+      if scanning {
+        isAnimating = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+          isAnimating = true
+        }
+      } else {
+        isAnimating = false
+      }
+    }
+    .onAppear {
+      if isScanning { isAnimating = true }
+    }
+  }
+}
+
 // MARK: - Swift-only Amazfit Helio app
 
 struct HelioDirectRootView: View {
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.colorScheme) private var colorScheme
   @StateObject private var vm = HelioDirectViewModel()
   @State private var zeppEmail = ""
   @State private var zeppPassword = ""
   @State private var zeppServerBase = "https://api-mifit-us3.zepp.com"
+  @State private var showPassword = false
+  @State private var isServerFieldEnabled = false
   @State private var selectedFetchDate = Date()
-  @AppStorage("isDarkMode") private var isDarkMode = true
+  @AppStorage("appearanceMode") private var appearanceMode = 0
   @AppStorage("isAutoSyncEnabled") private var isAutoSyncEnabled = false
+  @AppStorage("isCelsius") private var isCelsius = true
+  @AppStorage("syncHRV") private var syncHRV = true
+  @AppStorage("syncSkinTemp") private var syncSkinTemp = true
+  @AppStorage("syncSteps") private var syncSteps = false
+  @AppStorage("syncSleep") private var syncSleep = false
+  @AppStorage("syncSpO2") private var syncSpO2 = false
+  @AppStorage("syncRespRate") private var syncRespRate = false
+  @AppStorage("syncRHR") private var syncRHR = false
+  @AppStorage("lastSuccessfulSync") private var lastSuccessfulSync: Double = 0
   @State private var syncRotation: Double = 0.0
+  @State private var showSyncSheet = false
+  @State private var sheetFetchDate = Date()
+  @State private var isPushOnly = false
+  @State private var showDatePicker = false
+  @State private var inlineSyncProgress: CGFloat = 0.0
+  @State private var isInlineSyncing = false
+  @State private var inlineSyncComplete = false
+  @State private var inlineSyncTimer: Timer? = nil
 
   var body: some View {
     TabView {
@@ -32,7 +98,7 @@ struct HelioDirectRootView: View {
       settingsTab
         .tabItem { Label("Settings", systemImage: "gearshape.fill") }
     }
-    .preferredColorScheme(isDarkMode ? .dark : .light)
+    .preferredColorScheme(appearanceMode == 1 ? .light : (appearanceMode == 2 ? .dark : nil))
     .onChange(of: scenePhase) { phase in
       if phase == .background {
         vm.handleAppBackgrounded()
@@ -41,65 +107,412 @@ struct HelioDirectRootView: View {
       }
     }
     .onAppear { vm.startFromSavedSession(autoFetchDate: selectedFetchDate) }
+    .sheet(isPresented: $showSyncSheet) {
+      SmartHealthSyncSheet(vm: vm, fetchDate: sheetFetchDate, isPushOnly: isPushOnly)
+        .presentationDetents([.height(480)])
+    }
+  }
+
+  private func deviceImageName(for name: String?) -> String {
+      guard let name = name?.lowercased() else { return "helio_device" }
+      
+      // Match specific devices first
+      if name.contains("active 3 premium") { return "active_3_premium" }
+      if name.contains("active 2 round") { return "active_2_round" }
+      if name.contains("active 2 square") { return "active_2_square" }
+      if name.contains("active max") { return "active_max" }
+      
+      if name.contains("balance 3") { return "balance_3" }
+      if name.contains("balance ultra") { return "balance_ultra" }
+      if name.contains("balance 2") { return "balance_2" }
+      
+      if name.contains("cheetah 2 pro") { return "cheetah_2_pro" }
+      if name.contains("cheetah 2 ultra") { return "cheetah_2_ultra" }
+      
+      if name.contains("t-rex 3 pro 44mm") || name.contains("trex 3 pro 44mm") { return "t_rex_3_pro_44mm" }
+      if name.contains("t-rex 3 pro 48mm") || name.contains("trex 3 pro 48mm") { return "t_rex_3_pro_48mm" }
+      if name.contains("t-rex 3") || name.contains("trex 3") { return "t_rex_3" }
+      if name.contains("t-rex ultra 2") || name.contains("trex ultra 2") { return "t_rex_ultra_2" }
+      
+      if name.contains("bip 6") { return "bip_6" }
+      if name.contains("bip max") { return "bip_max" }
+      
+      if name.contains("helio strap pro") { return "helio_strap_pro" }
+      if name.contains("helio strap") { return "helio_strap" }
+      if name.contains("helio ring") { return "helio_ring" }
+
+      // General fallback if specific model isn't matched
+      if name.contains("balance") { return "balance" }
+      if name.contains("active") { return "active" }
+      if name.contains("cheetah") { return "cheetah" }
+      if name.contains("t-rex") || name.contains("trex") { return "t_rex" }
+      if name.contains("bip") { return "bip" }
+      if name.contains("helio") { return "helio_device" }
+      
+      return "helio_device" // default fallback
   }
 
   private var syncTab: some View {
     NavigationStack {
       ZStack {
-        Color(.systemGroupedBackground).ignoresSafeArea()
-        VStack(spacing: 24) {
-          VStack(spacing: 12) {
-            statusRow(title: "Amazfit Helio", subtitle: vm.status, icon: "dot.radiowaves.left.and.right", isGood: vm.isAuthenticated)
-            statusRow(title: "Apple Health", subtitle: "Synced Today", icon: "heart.square.fill", isGood: true)
-          }
-          .padding(.horizontal)
-          .padding(.top, 20)
-
-          Spacer()
-
-          Button {
-            withAnimation(.linear(duration: 1.0)) { syncRotation += 360 }
-            vm.sync(date: Date())
-          } label: {
-            VStack {
-              Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 50, weight: .bold))
-                .rotationEffect(.degrees(syncRotation))
-              Text("Sync Now")
-                .font(.title3.bold())
-                .padding(.top, 4)
-            }
-            .foregroundColor(.white)
-            .frame(width: 220, height: 220)
-            .background(
-              Circle()
-                .fill(Color.green)
-                .shadow(color: Color.green.opacity(0.6), radius: 20, x: 0, y: 10)
-            )
-          }
-          .disabled(vm.authKeyHex.isEmpty)
-
-          Spacer()
-          
-          if isAutoSyncEnabled && !vm.authKeyHex.isEmpty {
+        (colorScheme == .light ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemGray6)).ignoresSafeArea()
+        
+        ScrollView {
+          VStack(spacing: 24) {
+            // Header
             HStack {
-              Text("Auto sync is activated")
-                .font(.subheadline)
-                .foregroundColor(.green)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(greetingText)
+                  .font(.subheadline)
+                  .foregroundColor(.gray)
+                Button {
+                  showDatePicker = true
+                } label: {
+                  HStack(spacing: 6) {
+                    Text(formatHeaderDate(selectedFetchDate))
+                      .font(.title2)
+                      .fontWeight(.semibold)
+                      .foregroundColor(.primary)
+                    Image(systemName: "chevron.down")
+                      .font(.headline)
+                      .foregroundColor(.primary)
+                  }
+                }
+              }
               Spacer()
-              Image(systemName: "checkmark.circle")
-                .foregroundColor(.green)
+              HStack(spacing: 12) {
+                  NavigationLink {
+                      ScrollView { connectionCard.padding() }
+                          .background(Color(uiColor: .systemGray6))
+                          .navigationTitle("Bluetooth")
+                  } label: {
+                      ZStack {
+                          Circle()
+                              .fill(colorScheme == .light ? Color(uiColor: .systemBackground) : Color(uiColor: .systemGray5))
+                              .shadow(color: colorScheme == .light ? Color.black.opacity(0.05) : Color.clear, radius: 4, x: 0, y: 2)
+                              .overlay(Circle().stroke(colorScheme == .dark ? Color.white.opacity(0.1) : Color.clear, lineWidth: 1))
+                              .frame(width: 48, height: 48)
+                          Image(systemName: "dot.radiowaves.left.and.right")
+                              .font(.title2)
+                              .foregroundColor(.blue)
+                      }
+                  }
+                  NavigationLink {
+                      ScrollView { authKeyCard.padding() }
+                          .background(Color(uiColor: .systemGray6))
+                          .navigationTitle("Zepp Login")
+                  } label: {
+                      ZStack {
+                          Circle()
+                              .fill(colorScheme == .light ? Color(uiColor: .systemBackground) : Color(uiColor: .systemGray5))
+                              .shadow(color: colorScheme == .light ? Color.black.opacity(0.05) : Color.clear, radius: 4, x: 0, y: 2)
+                              .overlay(Circle().stroke(colorScheme == .dark ? Color.white.opacity(0.1) : Color.clear, lineWidth: 1))
+                              .frame(width: 48, height: 48)
+                          Image(systemName: "person.fill")
+                              .font(.title2)
+                              .foregroundColor(.gray)
+                      }
+                  }
+              }
             }
-            .padding()
-            .frame(maxWidth: .infinity)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal)
-            .padding(.bottom, 20)
+            .padding(.top, 16)
+            
+            // Connected Devices
+            VStack(alignment: .leading, spacing: 12) {
+              Text("Connected Devices")
+                .font(.headline)
+                .foregroundColor(.primary)
+                .padding(.horizontal)
+              
+              if let deviceName = vm.connectedDeviceName {
+                  VStack(spacing: 0) {
+                      // Helio Device Card
+                      HStack {
+                          VStack(alignment: .leading, spacing: 8) {
+                              if let battery = vm.batteryLevel {
+                                  Text(deviceName)
+                                  .font(.headline)
+                                  .foregroundColor(.primary)
+                                  .lineLimit(2)
+                                  .fixedSize(horizontal: false, vertical: true)
+                                  
+                              HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                  Text("\(battery)")
+                                      .font(.system(size: 40, weight: .bold))
+                                  Text("%")
+                                      .font(.title3)
+                                      .foregroundColor(.gray)
+                              }
+                              
+                              if isInlineSyncing {
+                                  VStack(alignment: .leading, spacing: 4) {
+                                      Text("Syncing to Apple Health...")
+                                          .font(.caption2)
+                                          .foregroundColor(.green)
+                                      GeometryReader { geometry in
+                                          ZStack(alignment: .leading) {
+                                              Capsule().fill(Color.gray.opacity(0.3)).frame(height: 8)
+                                              Capsule().fill(Color.green)
+                                                  .frame(width: geometry.size.width * inlineSyncProgress, height: 8)
+                                          }
+                                      }.frame(width: 150, height: 8)
+                                  }
+                                  .padding(.top, 4).padding(.trailing, 20)
+                              } else if inlineSyncComplete {
+                                  Text("Sync Complete")
+                                      .font(.subheadline.bold())
+                                      .foregroundColor(.green)
+                                      .padding(.top, 4)
+                              } else {
+                                  GeometryReader { geometry in
+                                      ZStack(alignment: .leading) {
+                                          Capsule()
+                                              .fill(Color.gray.opacity(0.3))
+                                              .frame(height: 8)
+                                          Capsule()
+                                              .fill(Color.green)
+                                              .frame(width: geometry.size.width * CGFloat(battery) / 100, height: 8)
+                                      }
+                                  }
+                                  .frame(width: 150, height: 8)
+                                  .padding(.top, 4)
+                                  .padding(.trailing, 20)
+                              }
+                          } else {
+                              Text(deviceName)
+                                  .font(.headline)
+                                  .foregroundColor(.primary)
+                                  .lineLimit(2)
+                                  .fixedSize(horizontal: false, vertical: true)
+                                  
+                              HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                  Text("--")
+                                      .font(.system(size: 40, weight: .bold))
+                                  Text("%")
+                                      .font(.title3)
+                                      .foregroundColor(.gray)
+                              }
+                              
+                              if isInlineSyncing {
+                                  VStack(alignment: .leading, spacing: 4) {
+                                      Text("Syncing to Apple Health...")
+                                          .font(.caption2)
+                                          .foregroundColor(.green)
+                                      GeometryReader { geometry in
+                                          ZStack(alignment: .leading) {
+                                              Capsule().fill(Color.gray.opacity(0.3)).frame(height: 8)
+                                              Capsule().fill(Color.green)
+                                                  .frame(width: geometry.size.width * inlineSyncProgress, height: 8)
+                                          }
+                                      }.frame(width: 150, height: 8)
+                                  }
+                                  .padding(.top, 4).padding(.trailing, 20)
+                              } else if inlineSyncComplete {
+                                  Text("Sync Complete")
+                                      .font(.subheadline.bold())
+                                      .foregroundColor(.green)
+                                      .padding(.top, 4)
+                              } else {
+                                  GeometryReader { geometry in
+                                      Capsule()
+                                          .fill(Color.gray.opacity(0.3))
+                                          .frame(height: 8)
+                                  }
+                                  .frame(width: 150, height: 8)
+                                  .padding(.top, 4)
+                                  .padding(.trailing, 20)
+                              }
+                          }
+                      }
+                      
+                      Spacer()
+                      
+                      Image(deviceImageName(for: deviceName))
+                          .resizable()
+                          .scaledToFit()
+                          .frame(width: 140, height: 140)
+                          .scaleEffect(1.4)
+                          .offset(x: -20)
+                  }
+                  .padding(.top, 24)
+                  .padding(.bottom, 16)
+                  .padding(.leading, 24)
+                  
+                  // Sync to Apple Health
+                  Button {
+                      if isInlineSyncing { return }
+                      isInlineSyncing = true
+                      inlineSyncProgress = 0.0
+                      inlineSyncComplete = false
+                      
+                      inlineSyncTimer?.invalidate()
+                      inlineSyncTimer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { timer in
+                          if inlineSyncProgress < 1.0 {
+                              inlineSyncProgress += 0.02
+                          } else {
+                              timer.invalidate()
+                              inlineSyncComplete = true
+                              isInlineSyncing = false
+                              vm.pushToAppleHealth()
+                              
+                              DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                                  withAnimation {
+                                      inlineSyncComplete = false
+                                  }
+                              }
+                          }
+                      }
+                  } label: {
+                      HStack(spacing: 12) {
+                          Text("Sync to Apple Health")
+                          Image(systemName: "arrow.triangle.2.circlepath")
+                      }
+                      .font(.headline.bold())
+                      .frame(maxWidth: .infinity)
+                      .padding(.vertical, 14)
+                      .background(
+                          Capsule()
+                              .fill(Color.green.gradient)
+                              .shadow(color: .green.opacity(0.3), radius: 6, x: 0, y: 3)
+                      )
+                      .foregroundColor(.white)
+                  }
+                  .padding(.horizontal, 24)
+                  .padding(.bottom, 8)
+                  
+                  let syncText: String = {
+                      if lastSuccessfulSync > 0 {
+                          return Date(timeIntervalSince1970: lastSuccessfulSync).formatted(date: .abbreviated, time: .shortened)
+                      } else {
+                          return "Never"
+                      }
+                  }()
+                  Text("Last synced: \(syncText)")
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                      .padding(.top, 8)
+                      .padding(.bottom, 24)
+              }
+              .cardBackground()
+              .padding(.horizontal)
+              } else {
+                  VStack(spacing: 12) {
+                      Image(systemName: "link")
+                          .font(.largeTitle)
+                          .foregroundColor(.gray)
+                      Text("No Device Connected")
+                          .font(.headline)
+                          .foregroundColor(.gray)
+                      Text("Go to Bluetooth settings to connect your Helio device.")
+                          .font(.subheadline)
+                          .foregroundColor(.gray)
+                          .multilineTextAlignment(.center)
+                  }
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 32)
+                  .padding(.horizontal, 24)
+                  .background(Color(uiColor: .systemGray5))
+                  .clipShape(RoundedRectangle(cornerRadius: 12))
+                  .padding(.horizontal)
+              }
+            }
+            
+            // Health Dashboard
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Health Dashboard")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                    .padding(.horizontal)
+                    
+                VStack(spacing: 12) {
+                    HealthMetricCard(title: "RESPIRATORY RATE", icon: "lungs.fill", value: vm.fetchedRespRateText == "--" ? "--" : vm.fetchedRespRateText, unit: "rpm")
+                    HealthMetricCard(title: "RESTING HEART RATE", icon: "heart.fill", value: vm.fetchedRHRText == "--" ? "--" : vm.fetchedRHRText, unit: "bpm")
+                    HealthMetricCard(title: "HEART RATE VARIABILITY", icon: "waveform.path.ecg", value: vm.fetchedHRVText == "--" ? "--" : vm.fetchedHRVText, unit: "ms")
+                    HealthMetricCard(title: "BLOOD OXYGEN", icon: "drop.fill", value: vm.fetchedSpo2Text == "--" ? "--" : vm.fetchedSpo2Text, unit: "%")
+                    let tempValStr: String = {
+                        if vm.fetchedTempText == "--" { return "--" }
+                        if let tempC = Double(vm.fetchedTempText) {
+                            if isCelsius {
+                                return String(format: "%.1f", tempC)
+                            } else {
+                                return String(format: "%.1f", (tempC * 9/5) + 32)
+                            }
+                        }
+                        return vm.fetchedTempText
+                    }()
+                    HealthMetricCard(title: "SKIN TEMPERATURE", icon: "thermometer", value: tempValStr, unit: isCelsius ? "°C" : "°F")
+                    HealthMetricCard(title: "STEPS", icon: "figure.walk", value: vm.fetchedStepsText == "0" ? "--" : vm.fetchedStepsText, unit: "steps")
+                }
+                .padding(.horizontal)
+            }
+            
+            Spacer()
           }
         }
       }
-      .navigationTitle("ZeppSync")
+      .navigationBarHidden(true)
+      .refreshable {
+          if vm.connectedDeviceName != nil {
+              vm.sync(date: selectedFetchDate, autoSyncToHealthKit: false)
+              // Wait for sync to finish to dismiss the spinner. Since vm.sync is async via Combine/GCD, 
+              // we can simply sleep for a reasonable amount of time or poll until isFetching is false.
+              // A simple 2 second delay gives the UI time to show the fetch starting.
+              try? await Task.sleep(nanoseconds: 2_000_000_000)
+              while vm.isFetchingZeppToken || vm.status.contains("سحب") || vm.status.contains("الاتصال") || vm.status.contains("Fetching") {
+                  try? await Task.sleep(nanoseconds: 500_000_000)
+              }
+          }
+      }
+      .onChange(of: selectedFetchDate) { _ in
+          if vm.connectedDeviceName != nil {
+              vm.sync(date: selectedFetchDate, autoSyncToHealthKit: false)
+          }
+      }
+      .sheet(isPresented: $showDatePicker) {
+          VStack {
+              DatePicker("Select Date", selection: $selectedFetchDate, in: ...Date(), displayedComponents: .date)
+                  .datePickerStyle(.graphical)
+                  .padding()
+              Button("Done") {
+                  showDatePicker = false
+              }
+              .font(.headline)
+              .padding()
+          }
+          .presentationDetents([.medium])
+      }
     }
+  }
+
+  private func formatHeaderDate(_ date: Date) -> String {
+      let calendar = Calendar.current
+      if calendar.isDateInToday(date) {
+          let formatter = DateFormatter()
+          formatter.dateFormat = "MMMM d"
+          return "Today, \(formatter.string(from: date))"
+      } else {
+          let formatter = DateFormatter()
+          formatter.dateFormat = "EEEE, MMMM d"
+          return formatter.string(from: date)
+      }
+  }
+
+  private var greetingText: String {
+      let hour = Calendar.current.component(.hour, from: Date())
+      if hour < 12 { return "Good morning" }
+      if hour < 17 { return "Good afternoon" }
+      return "Good evening"
+  }
+
+  private func batteryIcon(for level: Int) -> String {
+      switch level {
+      case 0...10: return "battery.0"
+      case 11...35: return "battery.25"
+      case 36...65: return "battery.50"
+      case 66...85: return "battery.75"
+      default: return "battery.100"
+      }
   }
 
   private func statusRow(title: String, subtitle: String, icon: String, isGood: Bool) -> some View {
@@ -126,85 +539,211 @@ struct HelioDirectRootView: View {
     NavigationStack {
       List {
         Section(header: Text("Basic Settings")) {
-          Toggle("Dark Mode", isOn: $isDarkMode)
-          Toggle("Auto Sync", isOn: $isAutoSyncEnabled)
+          HStack(spacing: 16) {
+            RoundedRectangle(cornerRadius: 8).fill(Color.purple.opacity(0.8))
+              .frame(width: 32, height: 32)
+              .overlay(Image(systemName: appearanceMode == 1 ? "sun.max.fill" : (appearanceMode == 2 ? "moon.fill" : "circle.lefthalf.filled")).foregroundColor(.white))
+            Picker("Appearance", selection: $appearanceMode) {
+                Text("System").tag(0)
+                Text("Light").tag(1)
+                Text("Dark").tag(2)
+            }
+          }
+          HStack(spacing: 16) {
+            RoundedRectangle(cornerRadius: 8).fill(Color.cyan.opacity(0.8))
+              .frame(width: 32, height: 32)
+              .overlay(Image(systemName: "thermometer").foregroundColor(.white))
+            Picker("Temperature Unit", selection: $isCelsius) {
+                Text("°C").tag(true)
+                Text("°F").tag(false)
+            }
+          }
+          Toggle(isOn: $isAutoSyncEnabled) {
+            HStack(spacing: 16) {
+              RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.8))
+                .frame(width: 32, height: 32)
+                .overlay(Image(systemName: "arrow.triangle.2.circlepath").foregroundColor(.white))
+              Text("Auto Sync")
+            }
+          }
         }
+        .listRowBackground(colorScheme == .light ? Color(uiColor: .systemBackground) : Color(uiColor: .systemGray5))
+        
+        Section(header: Text("Apple Health Sync")) {
+          NavigationLink {
+            Form {
+              Toggle("Heart Rate Variability", isOn: $syncHRV)
+              Toggle("Skin Temperature", isOn: $syncSkinTemp)
+              Toggle("Steps", isOn: $syncSteps)
+              Toggle("Sleep", isOn: $syncSleep)
+              Toggle("Blood Oxygen (SpO2)", isOn: $syncSpO2)
+              Toggle("Respiratory Rate", isOn: $syncRespRate)
+              Toggle("Resting Heart Rate", isOn: $syncRHR)
+            }
+            .navigationTitle("Sync Preferences")
+          } label: {
+            HStack(spacing: 16) {
+              RoundedRectangle(cornerRadius: 8).fill(Color.pink.opacity(0.8))
+                .frame(width: 32, height: 32)
+                .overlay(Image(systemName: "heart.text.square.fill").foregroundColor(.white))
+              Text("Sync Preferences")
+            }
+          }
+        }
+        .listRowBackground(colorScheme == .light ? Color(uiColor: .systemBackground) : Color(uiColor: .systemGray5))
         
         Section(header: Text("Account & Device")) {
           NavigationLink {
             ScrollView { authKeyCard.padding() }
-              .background(Color(.systemGroupedBackground))
+              .background(colorScheme == .light ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemGray6))
               .navigationTitle("Zepp Login")
           } label: {
-            Label("Zepp Login", systemImage: "person.crop.circle.fill")
+            HStack(spacing: 16) {
+              RoundedRectangle(cornerRadius: 8).fill(Color.teal.opacity(0.8))
+                .frame(width: 32, height: 32)
+                .overlay(Image(systemName: "person.crop.circle.fill").foregroundColor(.white))
+              Text("Zepp Login")
+            }
           }
           NavigationLink {
             ScrollView { connectionCard.padding() }
-              .background(Color(.systemGroupedBackground))
+              .background(colorScheme == .light ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemGray6))
               .navigationTitle("Bluetooth")
           } label: {
-            Label("Bluetooth Connection", systemImage: "dot.radiowaves.left.and.right")
+            HStack(spacing: 16) {
+              RoundedRectangle(cornerRadius: 8).fill(Color.blue.opacity(0.8))
+                .frame(width: 32, height: 32)
+                .overlay(Image(systemName: "dot.radiowaves.left.and.right").foregroundColor(.white))
+              Text("Bluetooth Connection")
+            }
           }
         }
+        .listRowBackground(colorScheme == .light ? Color(uiColor: .systemBackground) : Color(uiColor: .systemGray5))
         
         Section(header: Text("Advanced Settings")) {
           NavigationLink {
-            ScrollView { syncCard.padding() }
-              .background(Color(.systemGroupedBackground))
-              .navigationTitle("Historical Sync")
-          } label: {
-            Label("Historical Fetch", systemImage: "clock.arrow.circlepath")
-          }
-          NavigationLink {
             ScrollView { logCard.padding() }
-              .background(Color(.systemGroupedBackground))
+              .background(colorScheme == .light ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemGray6))
               .navigationTitle("Terminal Log")
           } label: {
-            Label("Terminal Log", systemImage: "terminal.fill")
+            HStack(spacing: 16) {
+              RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.8))
+                .frame(width: 32, height: 32)
+                .overlay(Image(systemName: "terminal.fill").foregroundColor(.white))
+              Text("Terminal Log")
+            }
           }
         }
+        .listRowBackground(colorScheme == .light ? Color(uiColor: .systemBackground) : Color(uiColor: .systemGray5))
+        
+        let versionStr = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let buildStr = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        Text("Version \(versionStr) (\(buildStr))")
+          .font(.footnote)
+          .foregroundColor(.secondary)
+          .frame(maxWidth: .infinity, alignment: .center)
+          .listRowBackground(Color.clear)
       }
+      .scrollContentBackground(.hidden)
+      .background(colorScheme == .light ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemGray6))
       .navigationTitle("Settings")
     }
   }
   private var authKeyCard: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Label("Zepp Login", systemImage: "key.fill").font(.headline)
-
       if vm.authKeyHex.isEmpty {
-        TextField("Zepp email", text: $zeppEmail)
-          .textInputAutocapitalization(.never)
-          .keyboardType(.emailAddress)
-          .autocorrectionDisabled()
-          .textContentType(.username)
-          .padding(12)
-          .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Email Address")
+            .font(.subheadline)
+            .fontWeight(.medium)
+            .foregroundColor(.secondary)
+          
+          HStack {
+            Image(systemName: "person")
+              .foregroundColor(.secondary)
+            TextField("Enter your zepp email", text: $zeppEmail)
+              .textInputAutocapitalization(.never)
+              .keyboardType(.emailAddress)
+              .autocorrectionDisabled()
+              .textContentType(.username)
+          }
+          .padding(14)
+          .background(Color(uiColor: .systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
 
-        SecureField("Zepp password", text: $zeppPassword)
-          .textContentType(.password)
-          .padding(12)
-          .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Password")
+            .font(.subheadline)
+            .fontWeight(.medium)
+            .foregroundColor(.secondary)
+          
+          HStack {
+            Image(systemName: "lock")
+              .foregroundColor(.secondary)
+            if showPassword {
+              TextField("Enter your zepp password", text: $zeppPassword)
+                .textContentType(.password)
+            } else {
+              SecureField("Enter your zepp password", text: $zeppPassword)
+                .textContentType(.password)
+            }
+            Button(action: { showPassword.toggle() }) {
+              Image(systemName: showPassword ? "eye.slash" : "eye")
+                .foregroundColor(.secondary)
+            }
+          }
+          .padding(14)
+          .background(Color(uiColor: .systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
 
-        TextField("Zepp API server", text: $zeppServerBase)
-          .textInputAutocapitalization(.never)
-          .keyboardType(.URL)
-          .autocorrectionDisabled()
-          .font(.caption.monospaced())
-          .padding(12)
-          .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        VStack(alignment: .leading, spacing: 8) {
+          Text("API Server")
+            .font(.subheadline)
+            .fontWeight(.medium)
+            .foregroundColor(.secondary)
+          
+          HStack {
+            Image(systemName: "network")
+              .foregroundColor(.secondary)
+            TextField("Server URL", text: $zeppServerBase)
+              .textInputAutocapitalization(.never)
+              .keyboardType(.URL)
+              .autocorrectionDisabled()
+              .disabled(!isServerFieldEnabled)
+              .foregroundColor(isServerFieldEnabled ? .primary : .secondary)
+            
+            Button(action: { isServerFieldEnabled.toggle() }) {
+              Image(systemName: isServerFieldEnabled ? "lock.open.fill" : "lock.fill")
+                .foregroundColor(isServerFieldEnabled ? .primary : .secondary)
+            }
+          }
+          .padding(14)
+          .background(Color(uiColor: .systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
 
         Button {
           vm.loginAndFetchAuthKey(email: zeppEmail, password: zeppPassword, serverBase: zeppServerBase)
         } label: {
-          Label(vm.isFetchingZeppToken ? "Logging in…" : "Login + Get Auth Key", systemImage: "arrow.down.key")
+          Text(vm.isFetchingZeppToken ? "Logging in…" : "Login")
+            .font(.headline)
+            .foregroundColor(colorScheme == .light ? .white : .black)
             .frame(maxWidth: .infinity)
+            .padding(16)
+            .background(colorScheme == .light ? Color.black : Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.borderedProminent)
+        .padding(.vertical, 8)
         .disabled(vm.isFetchingZeppToken || zeppEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || zeppPassword.isEmpty)
         
-        Text("Log in to fetch your auth key automatically.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        VStack(spacing: 4) {
+          Text("Log in to fetch your auth key automatically.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Text("Note: Signing into Zepp here will force-logout the official Zepp app on your phone.")
+            .font(.caption)
+            .foregroundColor(.orange)
+            .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
       } else {
         HStack(spacing: 8) {
           Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
@@ -226,73 +765,136 @@ struct HelioDirectRootView: View {
 
   private var connectionCard: some View {
     VStack(alignment: .leading, spacing: 16) {
-      if let connectedName = vm.connectedDeviceName {
-        Text("My Sensors (Tap to select)").font(.subheadline).foregroundStyle(.secondary)
-        HStack(spacing: 16) {
-          ZStack {
-            Circle().fill(Color.green).frame(width: 48, height: 48)
-            Image(systemName: "waveform.path.ecg").foregroundStyle(.black).font(.title2)
-          }
-          VStack(alignment: .leading, spacing: 4) {
-            Text(connectedName).font(.body)
-            HStack(spacing: 8) {
-              if let bat = vm.batteryLevel {
-                Text("\(bat)%").font(.subheadline)
-                Image(systemName: "battery.100").foregroundStyle(.secondary)
-              }
-            }
-          }
-          Spacer()
-          Image(systemName: "cellularbars").foregroundStyle(.green).font(.title2)
+      if !vm.isBluetoothPoweredOn {
+        VStack(spacing: 24) {
+          Image(systemName: "antenna.radiowaves.left.and.right")
+            .font(.system(size: 40))
+            .foregroundColor(.white)
+            .padding(20)
+            .background(Circle().fill(Color.blue))
+            .padding(.top, 20)
+          
+          Text("Turn on Bluetooth")
+            .font(.title2.bold())
+          
+          Text("Turn Bluetooth on from your device if you haven't already to pair it with your sensor.")
+            .font(.body)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal)
+            
           Button {
-            vm.disconnect()
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
           } label: {
-            Text("Disconnect")
-              .font(.caption.bold())
-              .foregroundColor(.red)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 6)
-              .background(Color.red.opacity(0.15), in: Capsule())
+            Text("Open Settings")
+              .font(.headline)
+              .foregroundColor(.white)
+              .frame(maxWidth: .infinity)
+              .padding()
+              .background(Color.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           }
+          .padding(.top, 16)
         }
-        .padding(.vertical, 8)
-        
-        Divider()
-      }
-
-      HStack {
-        Text("Discovered Sensors (Tap to pair)").font(.subheadline).foregroundStyle(.secondary)
-        Spacer()
-        Button(vm.isScanning ? "Scanning…" : "Scan") { vm.scan() }
-          .buttonStyle(.borderedProminent)
-          .disabled(vm.isScanning)
-      }
-
-      if vm.devices.filter({ $0.name != vm.connectedDeviceName }).isEmpty {
-        Text("Searching for sensors...")
-          .font(.subheadline)
-          .padding(.vertical, 8)
-        Text("Tap a sensor to add it to your list of connectable devices.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
       } else {
-        ForEach(vm.devices.filter { $0.name != vm.connectedDeviceName }) { device in
-          Button {
-            vm.connect(to: device)
-          } label: {
-            HStack {
-              VStack(alignment: .leading) {
-                Text(device.name).font(.body)
-                Text(device.identifier.uuidString).font(.caption2).foregroundStyle(.secondary)
-              }
-              Spacer()
-              Text("Connect").foregroundColor(.blue)
+        if let connectedName = vm.connectedDeviceName {
+          Text("Connected Device").font(.subheadline).foregroundStyle(.secondary)
+          HStack(spacing: 16) {
+            ZStack {
+              Circle().fill(Color.green).frame(width: 48, height: 48)
+              Image(systemName: "applewatch").foregroundStyle(.black).font(.title2)
             }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 4) {
+              Text(connectedName).font(.body.bold())
+              if let bat = vm.batteryLevel {
+                HStack(spacing: 4) {
+                  Text("\(bat)%").font(.subheadline).foregroundStyle(.secondary)
+                  Image(systemName: "battery.100").foregroundStyle(.green)
+                }
+              }
+            }
+            Spacer()
+            Menu {
+              Button(action: {
+                // Rename action (placeholder for future implementation)
+              }) {
+                Label("Rename", systemImage: "pencil")
+              }
+              Button(role: .destructive, action: {
+                vm.disconnect()
+              }) {
+                Label("Disconnect", systemImage: "xmark.circle")
+              }
+            } label: {
+              Image(systemName: "ellipsis")
+                .font(.title3)
+                .foregroundColor(.secondary)
+                .padding(8)
+                .background(Color(uiColor: .systemGray6), in: Circle())
+            }
           }
-          .buttonStyle(.plain)
-          Divider()
+          .padding(.vertical, 8)
+          
+          Divider().padding(.vertical, 8)
+        }
+
+        VStack(spacing: 12) {
+          RadarAnimationView(isScanning: vm.isScanning)
+            
+          Text(vm.isScanning ? "Searching for devices..." : "Ready to pair")
+            .font(.headline)
+            
+          Text("Make sure your sensor is unlocked and its Bluetooth is enabled")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            
+          if !vm.isScanning {
+            Button {
+              vm.scan()
+            } label: {
+              Text("Scan for devices")
+                .font(.subheadline.bold())
+                .foregroundColor(colorScheme == .light ? .white : .black)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 10)
+                .background(colorScheme == .light ? Color.black : Color.white, in: Capsule())
+            }
+            .padding(.top, 8)
+          } else {
+            ProgressView().padding(.top, 8)
+          }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        
+        let discovered = vm.devices.filter { $0.name != vm.connectedDeviceName }
+        if !discovered.isEmpty {
+          Text("History").font(.subheadline).foregroundStyle(.secondary).padding(.top, 16)
+          
+          VStack(spacing: 12) {
+            ForEach(discovered) { device in
+              Button {
+                vm.connect(to: device)
+              } label: {
+                HStack(spacing: 16) {
+                  Image(systemName: "applewatch")
+                    .font(.title2)
+                    .foregroundColor(.primary)
+                  
+                  Text(device.name)
+                    .font(.body.weight(.medium))
+                    .foregroundColor(.primary)
+                  
+                  Spacer()
+                }
+                .padding(16)
+                .background(Color(uiColor: .systemGray6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+              }
+            }
+          }
         }
       }
     }
@@ -300,54 +902,7 @@ struct HelioDirectRootView: View {
     .cardBackground()
   }
 
-  private var syncCard: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Label("Historical Fetch", systemImage: "clock.arrow.circlepath").font(.headline)
-      DatePicker("Date", selection: $selectedFetchDate, in: ...Date(), displayedComponents: .date)
-        .datePickerStyle(.graphical)
-        .padding(.bottom, 8)
 
-      Button {
-        vm.sync(date: selectedFetchDate, autoSyncToHealthKit: false)
-      } label: {
-        Label("Fetch Selected Date", systemImage: "arrow.down.circle")
-          .frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.borderedProminent)
-      .disabled(vm.authKeyHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      
-      VStack(spacing: 12) {
-        HStack {
-          Text("Fetched HRV").foregroundColor(.secondary)
-          Spacer()
-          Text(vm.fetchedHRVText + (vm.fetchedHRVText == "--" ? "" : " ms")).bold()
-        }
-        HStack {
-          Text("Fetched Temp").foregroundColor(.secondary)
-          Spacer()
-          Text(vm.fetchedTempText + (vm.fetchedTempText == "--" ? "" : " °C")).bold()
-        }
-        HStack { Text("Fetched Steps").foregroundColor(.secondary); Spacer(); Text(vm.fetchedStepsText == "0" ? "--" : vm.fetchedStepsText).bold() }
-        HStack { Text("Fetched SpO2").foregroundColor(.secondary); Spacer(); Text(vm.fetchedSpo2Text + (vm.fetchedSpo2Text == "--" ? "" : " %")).bold() }
-        HStack { Text("Fetched Resp Rate").foregroundColor(.secondary); Spacer(); Text(vm.fetchedRespRateText + (vm.fetchedRespRateText == "--" ? "" : " /min")).bold() }
-        HStack { Text("Fetched Resting HR").foregroundColor(.secondary); Spacer(); Text(vm.fetchedRHRText + (vm.fetchedRHRText == "--" ? "" : " bpm")).bold() }
-      }
-      .padding()
-      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-      
-      Button {
-        vm.pushToAppleHealth()
-      } label: {
-        Label("Sync Fetched Data to Apple Health", systemImage: "heart.square.fill")
-          .frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.borderedProminent)
-      .tint(.green)
-      .disabled(vm.rawHRVSamples.isEmpty)
-    }
-    .padding(16)
-    .cardBackground()
-  }
 
 
   private var logCard: some View {
@@ -360,7 +915,7 @@ struct HelioDirectRootView: View {
       }
       .frame(minHeight: 120, maxHeight: 260)
       .padding(10)
-      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background(Color(uiColor: .systemGray5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
     .padding(16)
     .cardBackground()
@@ -388,17 +943,22 @@ private struct DataCategoryCard: View {
   }
 }
 
+struct AdaptiveCardBackgroundModifier: ViewModifier {
+    @Environment(\.colorScheme) var colorScheme
+    
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(colorScheme == .light ? Color(uiColor: .systemBackground) : Color(uiColor: .systemGray5))
+                    .shadow(color: colorScheme == .light ? Color.black.opacity(0.06) : Color.clear, radius: 8, x: 0, y: 4)
+            )
+    }
+}
+
 private extension View {
   func cardBackground() -> some View {
-    background(
-      RoundedRectangle(cornerRadius: 20, style: .continuous)
-        .fill(Color(.secondarySystemGroupedBackground))
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 20, style: .continuous)
-        .stroke(Color.gray.opacity(0.2), lineWidth: 1)
-    )
-    .shadow(color: .black.opacity(0.05), radius: 10, x: 0, y: 5)
+    self.modifier(AdaptiveCardBackgroundModifier())
   }
 }
 
@@ -724,11 +1284,12 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
   @Published var rawSpo2Samples: [HelioSample] = []
   @Published var rawRespRateSamples: [HelioSample] = []
   @Published var rawRHRSamples: [HelioSample] = []
-  private var autoSyncToHealthKit = true
+  private var autoSyncToHealthKit = UserDefaults.standard.bool(forKey: "isAutoSyncEnabled")
   @Published var authKeyHex = ""
   @Published var isFetchingZeppToken = false
   @Published var batteryLevel: Int?
   @Published var connectedDeviceName: String?
+  @Published var isBluetoothPoweredOn = false
 
   private(set) var isAppInBackground = false
 
@@ -811,6 +1372,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     // app launch should reconnect and run the same Auth + Fetch sequence automatically.
     if !didAutoFetchSavedSession {
       didAutoFetchSavedSession = true
+      self.autoSyncToHealthKit = UserDefaults.standard.bool(forKey: "isAutoSyncEnabled")
       pendingDirectFetchDate = autoFetchDate
       configureFetchWindow(for: autoFetchDate)
       log("saved session found — queued automatic auth + fetch")
@@ -963,6 +1525,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     guard let key = Data(hex: authKeyHex), key.count == 16 else { log("auth key must be 16 bytes / 32 hex chars"); status = "سجل دخول Zepp أولًا لجلب Auth key"; return }
     selectedAuthKey = key
     saveLastDevice(device)
+    pendingDirectFetchDate = Date() // Automatically fetch today's data upon connection
     q.async {
       self.central.stopScan()
       self.ui { self.isScanning = false; self.status = "Connecting to \(device.name)…" }
@@ -985,6 +1548,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     HealthManager.shared.saveSpo2(rawSpo2Samples, ignoreLastSync: ignoreLastSync)
     HealthManager.shared.saveRespiratoryRate(rawRespRateSamples, ignoreLastSync: ignoreLastSync)
     HealthManager.shared.saveRHR(rawRHRSamples, ignoreLastSync: ignoreLastSync)
+    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastSuccessfulSync")
     ui { self.status = "Synced to Apple Health!" }
   }
 
@@ -1126,7 +1690,7 @@ final class HelioDirectViewModel: NSObject, ObservableObject {
     guard status == 0x01 else { log("session failed status=0x\(String(status, radix: 16))"); return }
     ui { self.isAuthenticated = true; self.status = "AUTH SUCCESS — fetching…" }
     log("AUTH SUCCESS")
-    beginLegacyFetch()
+    ui { self.beginLegacyFetch() }
   }
 
   private func sendChunked(endpoint: UInt16, payload: Data) {
@@ -1319,6 +1883,7 @@ extension HelioDirectViewModel: CBCentralManagerDelegate {
 
   nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
     Task { @MainActor in
+      self.isBluetoothPoweredOn = central.state == .poweredOn
       self.status = central.state == .poweredOn ? "Bluetooth جاهز" : "Bluetooth state: \(central.state.rawValue)"
       if central.state == .poweredOn { self.attemptAutoConnectIfPossible() }
     }
@@ -1875,6 +2440,7 @@ class HealthManager {
   }
 
   func saveHRVSamples(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard UserDefaults.standard.object(forKey: "syncHRV") as? Bool ?? true else { return }
     guard HKHealthStore.isHealthDataAvailable() else { return }
     guard let hrvType = HKQuantityType.quantityType(forIdentifier: .heartRateVariabilitySDNN) else { return }
     
@@ -1909,6 +2475,7 @@ class HealthManager {
     }
   }
   func saveSleepTemperature(tempSamples: [HelioSample], hrvSamples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard UserDefaults.standard.object(forKey: "syncSkinTemp") as? Bool ?? true else { return }
     guard HKHealthStore.isHealthDataAvailable() else { return }
     guard let tempType = HKQuantityType.quantityType(forIdentifier: .bodyTemperature) else { return }
     guard !tempSamples.isEmpty, !hrvSamples.isEmpty else { return }
@@ -1946,6 +2513,7 @@ class HealthManager {
   }
 
   func saveSteps(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard UserDefaults.standard.bool(forKey: "syncSteps") else { return }
     guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .stepCount) else { return }
     let lastSync = UserDefaults.standard.double(forKey: "lastStepSyncDate")
     var maxDate = lastSync
@@ -1967,6 +2535,7 @@ class HealthManager {
   }
 
   func saveSpo2(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard UserDefaults.standard.bool(forKey: "syncSpO2") else { return }
     guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .oxygenSaturation) else { return }
     let lastSync = UserDefaults.standard.double(forKey: "lastSpo2SyncDate")
     var maxDate = lastSync
@@ -1988,6 +2557,7 @@ class HealthManager {
   }
 
   func saveRespiratoryRate(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard UserDefaults.standard.bool(forKey: "syncRespRate") else { return }
     guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .respiratoryRate) else { return }
     let lastSync = UserDefaults.standard.double(forKey: "lastRespRateSyncDate")
     var maxDate = lastSync
@@ -2009,6 +2579,7 @@ class HealthManager {
   }
 
   func saveRHR(_ samples: [HelioSample], ignoreLastSync: Bool = false) {
+    guard UserDefaults.standard.bool(forKey: "syncRHR") else { return }
     guard HKHealthStore.isHealthDataAvailable(), let type = HKQuantityType.quantityType(forIdentifier: .restingHeartRate) else { return }
     let lastSync = UserDefaults.standard.double(forKey: "lastRHRSyncDate")
     var maxDate = lastSync
@@ -2033,4 +2604,255 @@ class HealthManager {
     UserDefaults.standard.removeObject(forKey: "lastHRVSyncDate")
     UserDefaults.standard.removeObject(forKey: "lastAverageTempSyncDate")
   }
+}
+
+// MARK: - Smart Health Sync UI
+
+struct SmartHealthSyncSheet: View {
+    @ObservedObject var vm: HelioDirectViewModel
+    @Environment(\.dismiss) var dismiss
+    
+    var fetchDate: Date
+    var isPushOnly: Bool
+    
+    @State private var syncProgress: CGFloat = 0.0
+    @State private var isAnimatingCloud = false
+    @State private var isPaused = false
+    @State private var isCompleted = false
+    
+    // Using a timer to simulate progress up to 100% since BLE stream size is unknown
+    let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
+    
+    var body: some View {
+        VStack(spacing: 30) {
+
+            if isCompleted {
+                HStack {
+                    Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                    Text("Sync Complete").font(.title2).fontWeight(.bold)
+                }
+                .padding(.top, 24)
+            } else {
+                Text("Sync")
+                    .font(.title2)
+                    .fontWeight(.bold)
+                    .padding(.top, 24)
+            }
+            
+            // Devices connected with cloud
+            HStack {
+                VStack {
+                    Image(systemName: "applewatch")
+                        .font(.system(size: 40))
+                        .foregroundColor(.gray.opacity(0.5))
+                    Text("Helio\nDevice")
+                        .font(.caption)
+                        .foregroundColor(.gray)
+                        .multilineTextAlignment(.center)
+                }
+                
+                Spacer()
+                
+                // Animated dashed line
+                GeometryReader { geo in
+                    HStack(spacing: 4) {
+                        ForEach(0..<Int(geo.size.width / 8), id: \.self) { _ in
+                            Rectangle()
+                                .fill(Color.gray.opacity(0.3))
+                                .frame(width: 4, height: 2)
+                        }
+                    }
+                    .overlay(
+                        Image(systemName: "cloud.fill")
+                            .font(.system(size: 24))
+                            .foregroundColor(.gray)
+                            .offset(y: isAnimatingCloud ? -5 : 5)
+                            .animation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true), value: isAnimatingCloud)
+                    )
+                }
+                .frame(height: 40)
+                
+                Spacer()
+                
+                VStack {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 40))
+                        .foregroundColor(.gray.opacity(0.5))
+                    Text("iPhone")
+                        .font(.caption)
+                        .foregroundColor(.gray)
+                }
+            }
+            .padding(.horizontal, 40)
+            
+            // Progress Section
+            VStack(spacing: 12) {
+                Text("Sync progress")
+                    .font(.headline)
+                    .foregroundColor(.gray)
+                
+                HStack(spacing: 4) {
+                    let totalBars = 20
+                    let filledBars = Int(syncProgress * CGFloat(totalBars))
+                    
+                    ForEach(0..<totalBars, id: \.self) { index in
+                        Capsule()
+                            .fill(index < filledBars ? Color.orange : Color.gray.opacity(0.2))
+                            .frame(width: 6, height: 24)
+                    }
+                    
+                    Text("\(Int(syncProgress * 100))%")
+                        .font(.subheadline.bold())
+                        .foregroundColor(.orange)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.orange.opacity(0.1))
+                        .cornerRadius(6)
+                }
+                
+
+            }
+            
+            // Details Card
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Image(systemName: "info.circle")
+                    Text("Sync Details")
+                        .font(.headline)
+                        .foregroundColor(.primary)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.bottom, 8)
+                
+                DetailRow(title: "Date", value: DateFormatter.localizedString(from: fetchDate, dateStyle: .medium, timeStyle: .none))
+                let remainingSeconds = Int((1.0 - syncProgress) * 60)
+                DetailRow(title: "Transfer time remaining", value: "\(remainingSeconds)s")
+            }
+            .padding()
+            .background(Color(uiColor: .systemGray5))
+            .cornerRadius(16)
+            .padding(.horizontal)
+            
+            // Buttons
+            if isCompleted {
+                Button(action: {
+                    dismiss()
+                }) {
+                    Text("Done")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.green)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                }
+                .padding(.horizontal)
+            } else {
+                HStack(spacing: 16) {
+                    Button(action: {
+                        dismiss()
+                    }) {
+                        HStack {
+                            Image(systemName: "slash.circle")
+                            Text("Cancel")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color(uiColor: .systemGray5))
+                        .foregroundColor(.primary)
+                        .cornerRadius(12)
+                    }
+                    
+                    Button(action: {
+                        isPaused.toggle()
+                    }) {
+                        HStack {
+                            Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                            Text(isPaused ? "Resume" : "Pause")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.orange)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 24)
+        .onAppear {
+            isAnimatingCloud = true
+            if !isPushOnly {
+                vm.sync(date: fetchDate)
+            }
+        }
+        .onReceive(timer) { _ in
+            if !isPaused && !isCompleted {
+                if syncProgress < 1.0 {
+                    syncProgress += 0.01 
+                } else {
+                    isCompleted = true
+                    isAnimatingCloud = false
+                    if isPushOnly {
+                        vm.pushToAppleHealth()
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct DetailRow: View {
+    let title: String
+    let value: String
+    
+    var body: some View {
+        HStack {
+            Text(title)
+                .foregroundColor(.gray)
+            Spacer()
+            Text(value)
+                .foregroundColor(.secondary)
+        }
+        .font(.subheadline)
+    }
+}
+
+struct HealthMetricCard: View {
+    let title: String
+    let icon: String
+    let value: String
+    let unit: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3)
+                Text(title)
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+            }
+            .foregroundColor(.secondary)
+
+            Spacer()
+
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.title2)
+                    .fontWeight(.bold)
+                    .foregroundColor(.primary)
+                if !unit.isEmpty && value != "--" {
+                    Text(unit)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding()
+        .cardBackground()
+    }
 }

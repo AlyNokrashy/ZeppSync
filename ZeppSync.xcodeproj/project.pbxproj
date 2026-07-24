@@ -33,7 +33,7 @@
 		A20000000000000000000001 /* ZeppSyncApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeppSyncApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000009 /* CoreBluetooth.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreBluetooth.framework; path = System/Library/Frameworks/CoreBluetooth.framework; sourceTree = SDKROOT; };
 		A2000000000000000000000A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		A2000000000000000000000D /* Helio Goose.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Helio Goose.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2000000000000000000000D /* ZeppSync.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ZeppSync.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000000000000000000000F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000000000000000000012 /* CoreLocation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreLocation.framework; path = System/Library/Frameworks/CoreLocation.framework; sourceTree = SDKROOT; };
 		A20000000000000000000013 /* MapKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MapKit.framework; path = System/Library/Frameworks/MapKit.framework; sourceTree = SDKROOT; };
@@ -93,7 +93,7 @@
 		A40000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A2000000000000000000000D /* Helio Goose.app */,
+				A2000000000000000000000D /* ZeppSync.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -116,7 +116,7 @@
 			);
 			name = ZeppSync;
 			productName = ZeppSync;
-			productReference = A2000000000000000000000D /* Helio Goose.app */;
+			productReference = A2000000000000000000000D /* ZeppSync.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -320,7 +320,7 @@
 				MARKETING_VERSION = 0.1.0;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zeppsync.heliocore;
-				PRODUCT_NAME = "Helio Goose";
+				PRODUCT_NAME = ZeppSync;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "ZeppSync/ZeppSync-Bridging-Header.h";
@@ -351,7 +351,7 @@
 				MARKETING_VERSION = 0.1.0;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.zeppsync.heliocore;
-				PRODUCT_NAME = "Helio Goose";
+				PRODUCT_NAME = ZeppSync;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "ZeppSync/ZeppSync-Bridging-Header.h";
