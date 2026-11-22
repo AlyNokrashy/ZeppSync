@@ -1,4 +1,4 @@
-# ZeppSync (HelioCore) 🚀
+# ZeppSync 🚀
 
 An open-source, native iOS application built with **Swift**, **SwiftUI**, **CoreBluetooth**, and **HealthKit** designed to unlock the full potential of the **Amazfit Helio Ring, Helio Strap, and the broader Zepp / Huami wearable ecosystem**.
 
@@ -270,8 +270,8 @@ ZeppSync/
 ### Setup Instructions
 1. Clone the repository:
    ```bash
-   git clone https://github.com/your-username/HelioCore.git
-   cd HelioCore
+   git clone https://github.com/afsalrahman92/ZeppSync.git
+   cd ZeppSync
    ```
 2. Open the project in Xcode:
    ```bash
