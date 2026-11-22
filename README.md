@@ -35,10 +35,27 @@ These advanced health analytics platforms require granular nocturnal HRV (both S
 
 ---
 
+## 📱 App Screenshots
+
+<p align="center">
+  <img src="screenshots/dashboard.jpg" width="31%" alt="ZeppSync Health Dashboard" />
+  &nbsp;
+  <img src="screenshots/settings.png" width="31%" alt="ZeppSync Settings & Sync Preferences" />
+  &nbsp;
+  <img src="screenshots/bluetooth.png" width="31%" alt="ZeppSync Bluetooth Device Management" />
+</p>
+
+<p align="center">
+  <em>Left: Live Health Dashboard &bull; Center: Settings &amp; Apple Health Sync Toggles &bull; Right: Device Management &amp; Hardware Controls</em>
+</p>
+
+---
+
 ## 📑 Table of Contents
 
 - [Core Objective: Bevel & Athlytics Recovery Sync](#-core-objective-bevel--athlytics-recovery-sync)
 - [Using Zepp & ZeppSync Together (Companion Workflow)](#-using-zepp--zeppsync-together-companion-workflow)
+- [App Screenshots](#-app-screenshots)
 - [Overview & Key Features](#-overview--key-features)
 - [Supported Devices](#-supported-devices)
 - [System Architecture](#-system-architecture)
@@ -267,6 +284,10 @@ Continuous skin temperature and resting heart rate data require context to be me
 
 ```
 ZeppSync/
+├── screenshots/                      # Application UI screenshots
+│   ├── dashboard.jpg                 # Health Dashboard & metric cards
+│   ├── settings.png                  # Settings & Apple Health sync preferences
+│   └── bluetooth.png                 # Bluetooth device information & controls
 ├── ZeppSyncApp.swift                 # Main application source code
 │   ├── ZeppSyncApp                   # @main SwiftUI entry point
 │   ├── HelioDirectRootView           # Root view (Sync & Settings navigation)
