@@ -2,12 +2,43 @@
 
 An open-source, native iOS application built with **Swift**, **SwiftUI**, **CoreBluetooth**, and **HealthKit** designed to unlock the full potential of the **Amazfit Helio Ring, Helio Strap, and the broader Zepp / Huami wearable ecosystem**.
 
-**ZeppSync** eliminates the need for proprietary cloud dashboards by handling authentication, local Bluetooth Low Energy (BLE) handshakes, cryptographic session negotiation, chunked metric extraction, and direct synchronization to **Apple HealthKit** completely on-device.
+**ZeppSync** bridges the gap between Amazfit hardware and the Apple Health ecosystem by handling authentication, local Bluetooth Low Energy (BLE) handshakes, cryptographic session negotiation, chunked metric extraction, and direct synchronization to **Apple HealthKit** completely on-device.
+
+---
+
+## 🎯 Core Objective: Unlocking Bevel, Athlytics & Advanced Recovery
+
+The primary objective of ZeppSync is to accurately extract and sync raw **Heart Rate Variability (HRV)**, **Resting Heart Rate (RHR)**, and **Sleeping Skin/Body Temperature** directly into **Apple Health**, unlocking the full potential of leading recovery and readiness apps such as:
+
+* **[Bevel](https://www.bevel.health/)** (formerly Superscale)
+* **[Athlytics](https://www.athlyticsapp.com/)**
+* **Superset** / **Gentler Streak**
+
+These advanced health analytics platforms require granular nocturnal HRV (both SDNN and iOS 18+ RMSSD), true sleep-correlated resting heart rate, and wrist/skin temperature baselines to calculate accurate **Daily Recovery Scores, Strain, Sleep Performance, and Training Readiness**. Without ZeppSync, Amazfit health data often remains trapped within proprietary cloud dashboards or syncs incompletely. ZeppSync delivers pristine raw samples directly into HealthKit so your favorite analytics apps work just like they would with a Whoop strap, Oura ring, or Apple Watch.
+
+---
+
+## 🤝 Using Zepp and ZeppSync Together (Companion Workflow)
+
+**Zepp and ZeppSync are designed to be used together to get the best, most complete data from your hardware:**
+
+* **Official Zepp App:** Retain it on your phone for device firmware updates, hardware settings, AGPS satellite data sync, watch faces, and factory calibration.
+* **ZeppSync:** Use it daily for seamless, direct-from-hardware extraction of your raw nocturnal biometric streams (HRV, RHR, Skin Temp, SpO2, Respiratory Rate) and instant synchronization into Apple Health.
+
+> [!IMPORTANT]
+> ### 🔑 First-Time Login Notice: Don't Worry About the Zepp Logout!
+> When you log into ZeppSync for the very first time to extract your device's unique Bluetooth `auth_key`, the official Zepp app on your phone will temporarily log out. This happens because Zepp's cloud backend permits only one active mobile session token at a time.
+>
+> **Do not worry! Just open the official Zepp app and log right back in.**
+>
+> Once ZeppSync captures your 16-byte `auth_key` and saves it securely to your **iOS Keychain**, ZeppSync **never needs to contact the cloud again**. From that moment forward, ZeppSync connects 100% locally to your ring or strap over Bluetooth. You can use **both apps simultaneously** on the same iPhone on a daily basis with zero conflicts!
 
 ---
 
 ## 📑 Table of Contents
 
+- [Core Objective: Bevel & Athlytics Recovery Sync](#-core-objective-bevel--athlytics-recovery-sync)
+- [Using Zepp & ZeppSync Together (Companion Workflow)](#-using-zepp--zeppsync-together-companion-workflow)
 - [Overview & Key Features](#-overview--key-features)
 - [Supported Devices](#-supported-devices)
 - [System Architecture](#-system-architecture)
@@ -286,9 +317,12 @@ ZeppSync/
 
 ## ❓ Troubleshooting & FAQs
 
-#### "Zepp login forces a logout on the official Zepp app on my phone"
+#### "Why did the official Zepp app log out when I logged into ZeppSync?"
 > [!NOTE]
-> Zepp accounts permit a single active mobile session per account. When ZeppSync authenticates with Zepp's API to fetch your Bluetooth Auth Key, your mobile session in the official Zepp app is invalidated. Once ZeppSync stores the key in your Keychain, you do not need to log in to ZeppSync again, and you can re-login to the official app if needed.
+> **Don't worry! This is completely normal and only happens on the first login.**
+> Zepp accounts permit one active mobile session per account at a time. When ZeppSync contacts the API to fetch your Bluetooth `auth_key`, it briefly creates a new mobile session, which logs out the official Zepp app.
+> 
+> **What to do:** Simply log back into the official Zepp app immediately. Because ZeppSync securely stores your `auth_key` in the iOS Keychain, ZeppSync **never needs to log into the cloud again**. It will communicate purely on-device over Bluetooth, allowing you to **use both apps simultaneously without any issues.**
 
 #### "The app says 'Wrong auth key' during authentication"
 > [!WARNING]
