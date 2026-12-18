@@ -59,6 +59,16 @@ jobs:
           rm -rf "$RUNNER_TEMP/ipa"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+
+          # Ad-hoc sign with the app's entitlements so sideloaders (e.g. Impactor)
+          # can read HealthKit/background-mode entitlements from the Mach-O and
+          # request them when re-signing with your Apple ID.
+          codesign --force --sign - --timestamp=none \
+            --entitlements "$GITHUB_WORKSPACE/ZeppSync/ZeppSync.entitlements" \
+            "$RUNNER_TEMP/ipa/Payload/ZeppSync.app"
+          echo "Embedded entitlements:"
+          codesign -d --entitlements :- "$RUNNER_TEMP/ipa/Payload/ZeppSync.app" 2>/dev/null || true
+
           cd "$RUNNER_TEMP/ipa"
           zip -qry "$GITHUB_WORKSPACE/ZeppSync-unsigned.ipa" Payload
           ls -lh "$GITHUB_WORKSPACE/ZeppSync-unsigned.ipa"
